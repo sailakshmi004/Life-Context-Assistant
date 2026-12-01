@@ -9,6 +9,51 @@ process by hand on a new project.
 
 ---
 
+## Glossary — the pieces involved
+
+| Term | What it is | Example (Awarely) |
+|---|---|---|
+| **IP address** | A computer's address on the internet | `31.97.222.250` |
+| **VPS / server** | A real machine in a data center, reachable over SSH | Friend's Ubuntu box |
+| **Port** | A numbered door on that machine; many services share one IP this way | `22` SSH, `80` HTTP, `443` HTTPS, `3120` app |
+| **Domain** | A human-friendly name that maps to an IP | `awarely.onelinenews.in` |
+| **DNS** | The name → IP phonebook, edited at the registrar | Hostinger |
+| **`sslip.io`** | Free DNS that encodes an IP in the name, giving you a real hostname with no purchase | `awarely.31.97.222.250.sslip.io` |
+| **Nginx** | Public reverse proxy: matches the requested host and forwards to the app | Listens on 80/443 |
+| **PM2** | Process manager: keeps the Node app alive and restarts it | Process `awarely` |
+| **Node / Next.js** | The application itself | `127.0.0.1:3120` |
+| **Loopback (`127.0.0.1`)** | "This machine only" — unreachable from the internet | App bind address |
+| **TLS certificate** | Proof of identity that enables HTTPS | Let's Encrypt via Certbot |
+| **cron** | Scheduler for recurring jobs | Sync every 10 minutes |
+
+A request resolves like this:
+
+1. **DNS** answers *which computer?* → `31.97.222.250`
+2. **Nginx** answers *which app?* → the site block whose `server_name` matches
+3. **PM2** answers *is the app alive?*
+4. **Port** answers *which door?* → `127.0.0.1:3120`
+5. **Certificate** answers *can the browser trust it?*
+
+### With vs without a domain
+
+A domain is only a nicer label on the server's IP. Everything below the DNS
+layer is identical.
+
+| Layer | Without a domain (`sslip.io`) | With a domain |
+|---|---|---|
+| Name source | Free service, derived from the IP | Bought domain + A record |
+| DNS record to add | None | `A  awarely → <SERVER_IP>` |
+| Cost | ₹0 | Domain price (₹0 for a subdomain you already own) |
+| Nginx | `server_name` line | Same |
+| Certificate | Certbot | Same |
+| PM2, port, app, cron, database | Unchanged | Unchanged |
+
+Switching from one to the other therefore takes minutes and needs no code
+changes, because the app derives its public URL from the request plus Nginx's
+`X-Forwarded-*` headers.
+
+---
+
 ## The mental model
 
 Treat the server like an office building:
@@ -360,10 +405,30 @@ cannot run against the new schema.
 8.  pm2 start ecosystem.config.cjs && pm2 save
 9.  write /etc/nginx/sites-available/<app> with proxy_pass + X-Forwarded-*
 10. ln -s ...; nginx -t; systemctl reload nginx
-11. certbot --nginx -d your.domain
-12. add cron job + log file
-13. verify health, login, TLS, cron log
+11. DNS: add A record (or skip and use <app>.<IP>.sslip.io)
+12. dig +short your.domain                   → must print the server IP
+13. certbot --nginx -d your.domain           (or run scripts/enable-domain.sh)
+14. add cron job + log file
+15. verify health, login, TLS, cron log
 ```
+
+> If the app is in this repo, steps 9–13 collapse into one command:
+>
+> ```bash
+> sudo DOMAIN=your.domain /opt/<app>/scripts/enable-domain.sh
+> ```
+
+---
+
+## What to do differently on the next project
+
+| This deployment | Better next time |
+|---|---|
+| `rsync` from a laptop | `git clone` on the server; updates via `git pull` |
+| App ran under root's PM2 | Dedicated `deploy` user with its own PM2 |
+| Domain chosen after going live | Buy the domain before the first deploy |
+| Manual smoke checks | Keep a `scripts/smoke-test.sh` in the repo |
+| One shared VPS | Learn `docker compose` for full isolation when it matters |
 
 ---
 
