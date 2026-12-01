@@ -266,10 +266,12 @@ own:
    It will:
 
    - refuse to run unless DNS already resolves to this machine,
-   - back up the Nginx site file,
-   - add the domain (and `www` when it resolves) to every `server_name`,
-   - run `nginx -t` and restore the backup if validation fails,
-   - issue/renew the certificate with Certbot and force HTTPS,
+   - create a **dedicated** Nginx site file for the domain
+     (`/etc/nginx/sites-available/<app>-<domain>`), so existing domains and
+     their certificates are never modified,
+   - include `www` automatically when it resolves here,
+   - run `nginx -t` and delete the new block if validation fails,
+   - issue the certificate with Certbot and force HTTPS,
    - check `https://<domain>/api/health`.
 
    Skip the certificate step with `SKIP_CERT=1` if you only want the Nginx change.
@@ -277,9 +279,8 @@ own:
 4. **Re-enable browser push.** Push subscriptions are bound to the origin, so
    open the new domain → Settings → **Enable** → **Send test**.
 
-The old `sslip.io` hostname keeps working in the same server block. To make it
-redirect to the new domain instead, replace the extra `server_name` entry with a
-dedicated redirect block:
+The original `sslip.io` hostname keeps working in its own block. To make it
+redirect to the new domain instead, replace that block with a redirect server:
 
 ```nginx
 server {
@@ -289,6 +290,9 @@ server {
     return 301 https://awarely.example.com$request_uri;
 }
 ```
+
+Because each custom domain gets its own site file, the original block is left
+untouched — the two domains run side by side with independent certificates.
 
 No application code changes are required: the app derives its public URL from
 the request plus Nginx's `X-Forwarded-*` headers.
