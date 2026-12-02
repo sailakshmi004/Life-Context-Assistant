@@ -1,6 +1,7 @@
 import { DailyForecast, HourlyForecast, WeatherContextData, WeatherSummary } from "@/types";
 import { fallbackWeather } from "@/lib/fallback-data";
 import { log } from "@/lib/log";
+import { request as httpsRequest } from "node:https";
 
 /**
  * Checks whether WeatherAPI credentials are configured.
@@ -20,16 +21,69 @@ interface CacheEntry {
 const weatherCache = new Map<string, CacheEntry>();
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
+interface WeatherApiResponse {
+  ok: boolean;
+  status: number;
+  // WeatherAPI payload is mapped field-by-field below.
+  json: any;
+}
+
+const WEATHER_TIMEOUT_MS = 8_000;
+
+/**
+ * Single WeatherAPI request, forced over IPv4.
+ *
+ * Node's global fetch prefers IPv6 when a record exists. On networks with a
+ * broken IPv6 route (common on shared VPS/container hosts), the connection
+ * hangs until it times out even though IPv4 works, which silently degraded the
+ * app to fallback weather. `family: 4` avoids that failure mode entirely.
+ */
+function requestWeatherOnce(url: string): Promise<WeatherApiResponse> {
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(
+      url,
+      { family: 4, timeout: WEATHER_TIMEOUT_MS },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          body += chunk;
+        });
+        res.on("end", () => {
+          const status = res.statusCode ?? 0;
+          try {
+            resolve({
+              ok: status >= 200 && status < 300,
+              status,
+              json: JSON.parse(body),
+            });
+          } catch {
+            reject(
+              new Error(`WeatherAPI returned invalid JSON (HTTP ${status})`)
+            );
+          }
+        });
+      }
+    );
+
+    req.on("timeout", () =>
+      req.destroy(new Error("WeatherAPI request timed out"))
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 /**
  * Fetches weather with a small retry for transient network/5xx failures.
  * Client errors (4xx) are returned immediately because retrying will not help.
  */
-async function fetchWeatherWithRetry(url: string): Promise<Response> {
+async function fetchWeatherWithRetry(url: string): Promise<WeatherApiResponse> {
   let lastError: unknown;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const response = await fetch(url, { cache: "no-store" });
+      const response = await requestWeatherOnce(url);
       if (response.ok || response.status < 500) return response;
       lastError = new Error(`WeatherAPI responded with HTTP ${response.status}`);
     } catch (err: unknown) {
@@ -52,7 +106,10 @@ async function fetchWeatherWithRetry(url: string): Promise<Response> {
  * It deliberately reports 0% rain and an "Unavailable" condition. Alert
  * generation skips non-live data, so this can never fabricate a rain warning.
  */
-function generateFallbackForecast(location: string): WeatherContextData {
+function generateFallbackForecast(
+  location: string,
+  reason = "Live weather is unavailable."
+): WeatherContextData {
   const now = new Date();
   const hours: HourlyForecast[] = Array.from({ length: 24 }).map((_, i) => {
     const hourDate = new Date(now);
@@ -82,7 +139,7 @@ function generateFallbackForecast(location: string): WeatherContextData {
     windSpeedKmh: 0,
     updatedAt: "—",
     forecastNote:
-      "Live weather is unavailable. Add a valid WEATHER_API_KEY or retry later. Alerts are not generated from fallback data.",
+      "Live weather is unavailable, so no alerts are generated. Check WEATHER_API_KEY and network access to api.weatherapi.com.",
   };
 
   return {
@@ -101,6 +158,7 @@ function generateFallbackForecast(location: string): WeatherContextData {
       },
     ],
     isLive: false,
+    fallbackReason: reason,
     cachedAt: new Date().toISOString(),
   };
 }
@@ -124,7 +182,10 @@ export async function getWeatherForecast(
   const apiKey = process.env.WEATHER_API_KEY;
 
   if (!isWeatherApiConfigured() || !apiKey) {
-    return generateFallbackForecast(normalizedLoc);
+    return generateFallbackForecast(
+      normalizedLoc,
+      "WEATHER_API_KEY is missing or still set to a placeholder."
+    );
   }
 
   try {
@@ -136,14 +197,20 @@ export async function getWeatherForecast(
 
     if (!res.ok) {
       log("warn", "weather", `WeatherAPI returned status ${res.status}; using fallback`);
-      return generateFallbackForecast(normalizedLoc);
+      return generateFallbackForecast(
+        normalizedLoc,
+        `WeatherAPI returned HTTP ${res.status}.`
+      );
     }
 
-    const data = await res.json();
+    const data = res.json;
 
     if (data.error) {
       log("warn", "weather", `WeatherAPI error: ${data.error.message}`);
-      return generateFallbackForecast(normalizedLoc);
+      return generateFallbackForecast(
+        normalizedLoc,
+        `WeatherAPI error: ${data.error.message}`
+      );
     }
 
     // Map WeatherAPI response to WeatherContextData
@@ -239,9 +306,13 @@ export async function getWeatherForecast(
     weatherCache.set(cacheKey, { data: result, timestamp: Date.now() });
     return result;
   } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
     log("error", "weather", "Exception fetching forecast; using fallback", {
-      error: err instanceof Error ? err.message : String(err),
+      error: message,
     });
-    return generateFallbackForecast(normalizedLoc);
+    return generateFallbackForecast(
+      normalizedLoc,
+      `Could not reach WeatherAPI from the server (${message}).`
+    );
   }
 }

@@ -172,6 +172,8 @@ export interface WeatherContextData {
   forecast: DailyForecast[];
   isLive: boolean;
   cachedAt: string;
+  /** Present only when isLive is false, explaining why live data is missing. */
+  fallbackReason?: string | null;
 }
 
 export interface Reminder {

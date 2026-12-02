@@ -107,7 +107,8 @@ export default function WeatherPage() {
   const current = weatherData?.current;
   const todayForecast = weatherData?.forecast?.[0];
   const hours = todayForecast?.hours || [];
-  const hasRainAlert = (current?.precipitationProbability || 0) >= 40;
+  const isLive = Boolean(weatherData?.isLive);
+  const hasRainAlert = isLive && (current?.precipitationProbability || 0) >= 40;
 
   return (
     <div className="space-y-6">
@@ -184,6 +185,23 @@ export default function WeatherPage() {
         </div>
       )}
 
+      {/* Fallback explanation */}
+      {weatherData && !isLive && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+          <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+          <div className="space-y-0.5">
+            <p className="font-semibold">
+              Live weather unavailable — alerts are paused
+            </p>
+            <p>
+              {weatherData.fallbackReason ||
+                "The server could not load a live forecast."}{" "}
+              Awarely does not invent warnings from placeholder data.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Metric Cards Row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card className="p-5">
@@ -203,12 +221,16 @@ export default function WeatherPage() {
             <div>
               <p className="text-xs text-slate-500">Temperature</p>
               <p className="text-2xl font-bold text-slate-900">
-                {current?.temperatureC ?? "--"}°C
+                {isLive ? `${current?.temperatureC ?? "—"}°C` : "—"}
               </p>
             </div>
           </div>
           <p className="mt-2 text-xs text-slate-500">
-            Feels like {current?.feelsLikeC ?? "--"}°C • {current?.condition || "Loading..."}
+            {isLive
+              ? `Feels like ${current?.feelsLikeC ?? "—"}°C • ${
+                  current?.condition || "—"
+                }`
+              : "Weather unavailable"}
           </p>
         </Card>
 
@@ -230,7 +252,7 @@ export default function WeatherPage() {
                   hasRainAlert ? "text-rose-700" : "text-emerald-700"
                 }`}
               >
-                {current?.precipitationProbability ?? "--"}%
+                {isLive ? `${current?.precipitationProbability ?? "—"}%` : "—"}
               </p>
             </div>
           </div>
@@ -253,7 +275,7 @@ export default function WeatherPage() {
             <div>
               <p className="text-xs text-slate-500">Humidity</p>
               <p className="text-2xl font-bold text-slate-900">
-                {current?.humidity ?? "--"}%
+                {isLive ? `${current?.humidity ?? "—"}%` : "—"}
               </p>
             </div>
           </div>
@@ -270,7 +292,7 @@ export default function WeatherPage() {
             <div>
               <p className="text-xs text-slate-500">Wind Velocity</p>
               <p className="text-2xl font-bold text-slate-900">
-                {current?.windSpeedKmh ?? "--"} km/h
+                {isLive ? `${current?.windSpeedKmh ?? "—"} km/h` : "—"}
               </p>
             </div>
           </div>
