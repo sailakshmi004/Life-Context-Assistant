@@ -14,8 +14,9 @@ export function AppShell({ children }: AppShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const pathname = usePathname();
 
-  // The unlock screen is intentionally chrome-free.
-  if (pathname === "/unlock") {
+  // Sign-in screens are intentionally chrome-free (no header, sidebar, or
+  // authenticated API calls).
+  if (pathname === "/login" || pathname === "/unlock") {
     return <>{children}</>;
   }
 

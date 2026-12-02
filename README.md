@@ -33,10 +33,10 @@ indoor drying rack — in-app and, optionally, as a browser push notification.
   read/dismiss state and automatic resolution when the forecast clears.
 - **Browser push** — VAPID web push with a service worker, delivered by a
   scheduler container even when the site is closed.
-- **Single-user passcode gate** — signed httpOnly cookie protecting every page and
-  API route, plus locked-down database RLS.
+- **Email + password sign-in** — one scrypt-hashed account, signed httpOnly
+  cookie protecting every page and API route, plus locked-down database RLS.
 - **Settings** — default location, alert generation, push enable/disable, manual
-  sync, diagnostics, and “lock app”.
+  sync, diagnostics, and sign-out.
 - **Self-hosted deployment** — Docker Compose + Caddy (automatic HTTPS) + scheduler.
 
 ---
@@ -47,7 +47,7 @@ indoor drying rack — in-app and, optionally, as a browser push notification.
 | --- | --- |
 | Framework | Next.js 14 (App Router), React 18, TypeScript (strict) |
 | Styling | Tailwind CSS, Lucide icons |
-| Database | Supabase PostgreSQL (service-role access behind the passcode gate) |
+| Database | Supabase PostgreSQL (service-role access behind the sign-in gate) |
 | Weather | WeatherAPI (forecast.json, 2 days, hourly) |
 | Push | `web-push` + service worker + VAPID |
 | Deployment | Docker, Docker Compose, Caddy |
@@ -61,7 +61,7 @@ indoor drying rack — in-app and, optionally, as a browser push notification.
 app/
   api/
     activities/            GET/POST, GET/PATCH/DELETE by id
-    auth/unlock, auth/lock Passcode session cookie
+    auth/login, auth/lock  Sign-in and sign-out
     health/                Public liveness probe
     notifications/         List, sync, read-all, PATCH by id
     push/                  Public key, subscribe, unsubscribe
@@ -71,12 +71,12 @@ app/
   dashboard/               Context dashboard (also served at /)
   notifications/           Persisted alert feed
   settings/                Preferences, push, diagnostics, lock
-  unlock/                  Passcode screen
+  login/                   Sign-in screen
   weather/                 Forecast explorer + geolocation
 components/
   activities/  dashboard/  layout/  ui/
 lib/
-  auth/                    Session signing/verification, passcode, request guard
+  auth/                    Session signing, password hashing, request guard
   notifications/           Candidate builder + server sync orchestration
   push/                    Server sender + browser subscription helpers
   rules/engine.ts          Forecast-vs-activity overlap evaluator
@@ -108,8 +108,10 @@ cp .env.example .env.local   # fill in Supabase + WeatherAPI + secrets
 npm run dev
 ```
 
-Open <http://localhost:3000>. In development, if `APP_PASSCODE` is unset the
-passcode defaults to **`awarely`**; production fails closed when it is missing.
+Open <http://localhost:3000>. Sign in with `APP_LOGIN_EMAIL` and the password
+whose scrypt hash is stored in `APP_PASSWORD_HASH`. Create the hash with
+`npm run hash-password -- "your password"`. Production fails closed when either
+value is missing.
 
 ### Useful scripts
 
@@ -120,8 +122,9 @@ npm run build:standalone # build + copy public/static into .next/standalone
 npm start              # run the production build
 npm run lint           # ESLint
 npm run type-check     # tsc --noEmit
-npm test               # 66 unit tests (rules, transitions, auth, timezone, lock)
+npm test               # 73 unit tests (rules, transitions, auth, timezone, lock)
 npm run generate:secrets  # APP_* / CRON_SECRET / VAPID keys for .env
+npm run hash-password -- "pw"  # APP_PASSWORD_HASH for the sign-in account
 npm run db:migrate        # apply migration via DATABASE_URL (no SQL Editor)
 ```
 
@@ -132,7 +135,8 @@ npm run db:migrate        # apply migration via DATABASE_URL (no SQL Editor)
 | `SITE_ADDRESS` | Caddy hostname (direct mode) or `:80` for local HTTP |
 | `HTTP_PORT` / `HTTPS_PORT` | Host ports for direct Caddy mode |
 | `APP_PORT` | Loopback app port for shared-proxy mode |
-| `APP_PASSCODE` | passphrase for the unlock screen |
+| `APP_LOGIN_EMAIL` | email for the single sign-in account |
+| `APP_PASSWORD_HASH` | scrypt hash from `npm run hash-password` |
 | `APP_SESSION_SECRET` | HMAC key for 30-day session cookies |
 | `CRON_SECRET` | scheduler → sync endpoint secret |
 | `SUPABASE_URL` | Supabase project URL |
@@ -165,7 +169,7 @@ once. It creates:
 - `push_subscriptions` (VAPID endpoints)
 
 RLS is enabled with **no public policies**, so the anon key cannot read or write.
-The server uses `SUPABASE_SERVICE_ROLE_KEY` behind the passcode gate.
+The server uses `SUPABASE_SERVICE_ROLE_KEY` behind the sign-in gate.
 
 If you already have the older Phase 2 schema, apply the additive migrations in
 order:
@@ -210,17 +214,19 @@ on an open browser tab. Past notifications remain as history.
 
 ## Security model
 
-- Single user, **no public sign-up**. One passcode unlocks a 30-day signed cookie.
+- Single user, **no public sign-up**. Email + password sign-in issues a 30-day
+  signed cookie.
 - Every page and `/api/*` route is protected by `middleware.ts` (only
-  `/api/health`, the unlock route, and static assets are public).
+  `/api/health`, `/api/auth/login`, the login page, and static assets are public).
 - The scheduler authenticates with `x-cron-secret: $CRON_SECRET`.
 - Supabase RLS is enabled with no policies; only the server service-role key
   bypasses it.
-- Unlock attempts are rate-limited; the passcode comparison is constant-time.
+- Sign-in attempts are rate-limited. Passwords are hashed with scrypt and
+  verified in constant time; email comparison is constant-time too.
 - `robots.txt` disallows indexing; pages are marked `noindex`.
 - Rate limiting is process-local; run a single app container unless you replace it
   with a shared limiter.
-- Changing `APP_PASSCODE` alone does **not** revoke existing sessions. Rotate
+- Changing the password alone does **not** revoke existing sessions. Rotate
   `APP_SESSION_SECRET` to invalidate every session immediately.
 - Public 500 responses return stable messages; database/provider details are logged
   server-side only.
@@ -254,7 +260,7 @@ Nginx + Certbot + cron, with the same `.env` and Supabase database.
 
 | Symptom | Fix |
 | --- | --- |
-| “Server is not configured” | Set `APP_PASSCODE` and `APP_SESSION_SECRET`; restart |
+| “Server is not configured” | Set `APP_LOGIN_EMAIL`, `APP_PASSWORD_HASH` and `APP_SESSION_SECRET`; restart |
 | Database unavailable | Check `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`; run the schema |
 | `Could not find the table ...` | Apply the SQL migrations |
 | Weather always fallback | Invalid/quota-limited `WEATHER_API_KEY` |

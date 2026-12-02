@@ -223,7 +223,7 @@ export default function SettingsPage() {
 
   const handleLock = async () => {
     await fetch("/api/auth/lock", { method: "POST" });
-    router.replace("/unlock");
+    router.replace("/login");
     router.refresh();
   };
 

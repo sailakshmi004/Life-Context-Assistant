@@ -8,7 +8,7 @@ Use this for a portfolio walkthrough, interview, or README video.
 npm run dev
 ```
 
-Open <http://localhost:3000> and keep the passcode ready (`APP_PASSCODE`).
+Open <http://localhost:3000> and keep the sign-in email and password ready.
 
 Recommended sample activity:
 
@@ -39,7 +39,7 @@ Awarely suggests moving it indoors.
 ## 2. Unlock (10 seconds)
 
 - Open the app.
-- Enter the passcode.
+- Sign in with your email and password.
 - Mention: every page and API route is protected by a signed HttpOnly cookie.
 
 ---
@@ -107,7 +107,7 @@ Talking point: rules are selected per activity type, not hardcoded to one task.
 
 ## 9. Security (20 seconds)
 
-- Single-user passcode gate (no public sign-up).
+- Single-user email/password sign-in (no public sign-up).
 - Supabase RLS locked down; service-role key server-only.
 - Content-Security-Policy and security headers.
 - Scheduler uses a separate cron secret.

@@ -9,11 +9,12 @@ import { constantTimeEqual } from "@/lib/auth/compare";
 
 /**
  * Paths that remain reachable without a session. Everything else — including
- * every `/api/*` route — requires the signed passcode cookie.
+ * every `/api/*` route — requires the signed session cookie.
  */
 const PUBLIC_PATHS = new Set([
+  "/login",
   "/unlock",
-  "/api/auth/unlock",
+  "/api/auth/login",
   "/api/health",
   "/sw.js",
   "/manifest.webmanifest",
@@ -55,29 +56,35 @@ export async function middleware(request: NextRequest) {
   const authenticated = await verifySessionToken(token, secret);
 
   if (authenticated) {
-    if (pathname === "/unlock") {
+    if (pathname === "/login" || pathname === "/unlock") {
       return NextResponse.redirect(new URL("/dashboard", getRequestOrigin(request)));
     }
     return NextResponse.next();
   }
 
   if (PUBLIC_PATHS.has(pathname) || (await isCronRequest(request))) {
+    if (pathname === "/unlock") {
+      // Legacy URL from the passcode era.
+      const loginUrl = new URL("/login", getRequestOrigin(request));
+      loginUrl.search = search;
+      return NextResponse.redirect(loginUrl);
+    }
     return NextResponse.next();
   }
 
   if (pathname.startsWith("/api/")) {
     return NextResponse.json(
-      { success: false, error: "Unauthorized. Enter the app passcode first." },
+      { success: false, error: "Unauthorized. Sign in first." },
       { status: 401 }
     );
   }
 
-  const unlockUrl = new URL("/unlock", getRequestOrigin(request));
+  const loginUrl = new URL("/login", getRequestOrigin(request));
   const nextPath = `${pathname}${search}`;
   if (nextPath && nextPath !== "/" && !nextPath.startsWith("//")) {
-    unlockUrl.searchParams.set("next", nextPath);
+    loginUrl.searchParams.set("next", nextPath);
   }
-  return NextResponse.redirect(unlockUrl);
+  return NextResponse.redirect(loginUrl);
 }
 
 export const config = {

@@ -113,8 +113,8 @@ export function SecurityCard({ onLock }: SecurityCardProps) {
       <div className="space-y-3 text-xs text-slate-600">
         <p className="flex items-start gap-2">
           <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-          The passcode gate protects every page and API route with a signed
-          httpOnly cookie. Sessions last 30 days.
+          Email and password sign-in protects every page and API route with a
+          signed httpOnly cookie. Sessions last 30 days.
         </p>
         <p className="flex items-start gap-2">
           <Lock className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
@@ -130,8 +130,12 @@ export function SecurityCard({ onLock }: SecurityCardProps) {
             onClick={onLock}
             icon={<Lock className="h-3.5 w-3.5" />}
           >
-            Lock app now
+            Sign out
           </Button>
+          <p className="mt-2 text-[11px] text-slate-400">
+            Signs you out on this device. You will need your email and password
+            to sign back in.
+          </p>
         </div>
       </div>
     </Card>

@@ -125,7 +125,7 @@ npm run generate:secrets
 ```bash
 openssl rand -hex 32   # APP_SESSION_SECRET
 openssl rand -hex 32   # CRON_SECRET
-openssl rand -base64 18 # APP_PASSCODE
+# APP_PASSWORD_HASH: npm run hash-password -- "your password"
 ```
 
 For VAPID keys without Node, run:
@@ -148,7 +148,8 @@ Required values:
 | `HTTP_PORT` | Host port for Caddy HTTP (default `80`) |
 | `HTTPS_PORT` | Host port for Caddy HTTPS (default `443`) |
 | `APP_PORT` | Loopback port for the app (default `3000`; change if occupied) |
-| `APP_PASSCODE` | the passphrase you will type to unlock |
+| `APP_LOGIN_EMAIL` | email for the single sign-in account |
+| `APP_PASSWORD_HASH` | scrypt hash from `npm run hash-password` |
 | `APP_SESSION_SECRET` | 64 hex chars |
 | `CRON_SECRET` | 64 hex chars (different from above) |
 | `SUPABASE_URL` | Supabase → Project Settings → API (project URL) |
@@ -259,7 +260,7 @@ certificate issuance for your `SITE_ADDRESS`.
 ## 7. Verify
 
 1. Open `https://<SITE_ADDRESS>`.
-2. Enter your `APP_PASSCODE`.
+2. Sign in with `APP_LOGIN_EMAIL` and your password.
 3. Go to **Activities → Add Activity**. Create something outdoor, e.g.
    “Drying Clothes”, starting in a couple of hours, with a location.
 4. Go to **Settings → Run alert check now**. Confirm it reports evaluated
@@ -347,7 +348,7 @@ curl -fsS http://127.0.0.1:3000/api/health
 
 The same checks run in CI (`Docker build & Compose validation`).
 
-### Change the passcode or rotate secrets
+### Change the password or rotate secrets
 
 Edit `.env`, then:
 
@@ -356,7 +357,7 @@ docker compose up -d
 ```
 
 Rotating `APP_SESSION_SECRET` invalidates every existing session (everyone must
-re-enter the passcode). Rotating VAPID keys requires re-enabling push on each
+sign in again). Rotating VAPID keys requires re-enabling push on each
 device.
 
 ### Backups
@@ -392,7 +393,7 @@ database.
 | Caddy serves 502 | `app` is not healthy. `docker compose logs app`; usually a missing/invalid env var. |
 | Certificate not issued | Ports 80/443 blocked, or `SITE_ADDRESS` does not resolve to this server. Check `docker compose logs caddy`. |
 | Existing proxy returns 502 | Proxy target is wrong. Verify `curl http://127.0.0.1:$APP_PORT/api/health` on the host. |
-| “Server is not configured” on unlock | `APP_PASSCODE` or `APP_SESSION_SECRET` missing/too short. |
+| “Server is not configured” on sign-in | `APP_LOGIN_EMAIL`, `APP_PASSWORD_HASH` or `APP_SESSION_SECRET` missing/too short. |
 | Database errors / empty app | Schema not applied, or wrong `SUPABASE_SERVICE_ROLE_KEY`. Use Settings → System status / `/api/health`. |
 | Push toggle disabled | VAPID keys missing, or the browser/site is not HTTPS. |
 | No push received | Check `docker compose logs scheduler` and that notifications were created. Re-enable push on the device. |
@@ -402,14 +403,14 @@ database.
 
 ## 10. Security checklist
 
-- [ ] `APP_PASSCODE` is long and not reused anywhere else.
+- [ ] `APP_LOGIN_EMAIL` is correct and `APP_PASSWORD_HASH` was generated with `npm run hash-password`.
 - [ ] `.env` is `chmod 600` and never committed.
 - [ ] `SUPABASE_SERVICE_ROLE_KEY` only exists server-side (no `NEXT_PUBLIC_` prefix).
 - [ ] Supabase RLS is enabled with no public policies.
 - [ ] Firewall only exposes 22 and the proxy ports (80/443 direct mode; existing proxy ports in shared mode).
 - [ ] `APP_PORT` is bound to `127.0.0.1` only, not `0.0.0.0`.
 - [ ] `/api/health` is the only unauthenticated API route; it leaks no data.
-- [ ] `APP_SESSION_SECRET` is rotated to revoke all sessions (changing only the passcode does not revoke existing cookies).
+- [ ] `APP_SESSION_SECRET` is rotated to revoke all sessions (changing only the password does not revoke existing cookies).
 - [ ] Automated tests pass (`npm test` — currently 66 tests).
 - [ ] The CSP header is present and the browser console has no CSP violations.
 - [ ] Automatic security updates enabled (`unattended-upgrades`) on the VPS.

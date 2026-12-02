@@ -100,7 +100,8 @@ chmod 600 .env
 Fill:
 
 ```env
-APP_PASSCODE=<new long passphrase>
+APP_LOGIN_EMAIL=<your email>
+APP_PASSWORD_HASH=<output of: npm run hash-password -- "your password">
 APP_SESSION_SECRET=<openssl rand -hex 32>
 CRON_SECRET=<openssl rand -hex 32, different>
 SUPABASE_URL=https://<project>.supabase.co
@@ -356,7 +357,7 @@ EOF
 ## 9. Verify the deployment
 
 1. Open `https://<SITE_ADDRESS>`.
-2. Enter `APP_PASSCODE`.
+2. Sign in with `APP_LOGIN_EMAIL` and your password.
 3. Add an activity (e.g. “Drying Clothes”).
 4. Settings → **Run alert check now**.
 5. Check **Notifications**.
@@ -429,12 +430,26 @@ curl -fsS https://<SITE_ADDRESS>/api/health
 
 ## 12. Troubleshooting
 
+> **Changed `.env` but the app still uses the old values?**
+> `pm2 restart awarely --update-env` reuses PM2's cached environment. Re-read
+> the ecosystem file instead:
+>
+> ```bash
+> pm2 restart ecosystem.config.cjs --update-env
+> pm2 save
+> ```
+>
+> **Password hash looks wrong / sign-in says "Server is not configured"?**
+> `APP_PASSWORD_HASH` must use the `scrypt:<salt>:<hash>` format (colons, never
+> `$`). Regenerate it with `npm run hash-password -- "your password"`.
+
+
 | Symptom | Fix |
 | --- | --- |
 | Nginx 502 | App not running or wrong port. `pm2 status`; `curl http://127.0.0.1:3000/api/health` |
 | Port 3000 already in use | Change `PORT` in `ecosystem.config.cjs` and `proxy_pass` in Nginx |
 | Certificate not issued | DNS/`sslip.io` must resolve to the VPS; ports 80/443 open |
-| “Server is not configured” | `APP_PASSCODE` / `APP_SESSION_SECRET` missing; restart PM2 |
+| “Server is not configured” | `APP_LOGIN_EMAIL`, `APP_PASSWORD_HASH` or `APP_SESSION_SECRET` missing; restart PM2 |
 | Database unavailable | Check Supabase URL/service key; run schema/migrations |
 | Weather always fallback | Invalid/quota-limited `WEATHER_API_KEY` |
 | No notifications | Check cron, `/var/log/awarely/sync.log`, and the scheduler secret |

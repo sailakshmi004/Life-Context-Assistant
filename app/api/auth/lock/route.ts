@@ -1,24 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { SESSION_COOKIE_NAME } from "@/lib/auth/passcode";
+import { clearSessionCookie } from "@/lib/auth/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/** Signs out by clearing the session cookie. */
 export async function POST(request: NextRequest) {
-  const response = NextResponse.json({ success: true });
-  const isHttps =
-    request.headers.get("x-forwarded-proto") === "https" ||
-    new URL(request.url).protocol === "https:";
-
-  response.cookies.set({
-    name: SESSION_COOKIE_NAME,
-    value: "",
-    httpOnly: true,
-    sameSite: "lax",
-    secure: isHttps,
-    path: "/",
-    maxAge: 0,
-  });
-  response.headers.set("Cache-Control", "no-store");
-  return response;
+  return clearSessionCookie(NextResponse.json({ success: true }), request);
 }

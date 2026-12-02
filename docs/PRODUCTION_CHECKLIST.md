@@ -33,7 +33,7 @@ Required values:
 - [ ] `SITE_ADDRESS` (direct mode) or existing proxy hostname
 - [ ] `HTTP_PORT` / `HTTPS_PORT` (direct mode)
 - [ ] `APP_PORT` (loopback)
-- [ ] `APP_PASSCODE` (long, unique)
+- [ ] `APP_LOGIN_EMAIL` + `APP_PASSWORD_HASH` (from `npm run hash-password`; colons, no `$`)
 - [ ] `APP_SESSION_SECRET` (64 hex)
 - [ ] `CRON_SECRET` (64 hex, different)
 - [ ] `SUPABASE_URL`
@@ -92,7 +92,7 @@ See `docs/DEPLOYMENT_NATIVE.md` for the full native runbook.
 
 ## 6. Smoke test
 
-- [ ] Unlock with the production passcode
+- [ ] Sign in with the production email and password
 - [ ] Dashboard loads live weather
 - [ ] Create a monitored activity with a rainy window
 - [ ] Settings → Run alert check → alert appears
@@ -112,7 +112,7 @@ See `docs/DEPLOYMENT_NATIVE.md` for the full native runbook.
 - [ ] Browser console has no CSP violations
 - [ ] `/api/activities` unauth → 401
 - [ ] `/api/notifications/sync` without cron secret → 401
-- [ ] Wrong passcode → 401; repeated attempts → 429
+- [ ] Wrong password → 401; repeated attempts → 429
 - [ ] `robots.txt` disallows indexing
 - [ ] Sessions: rotate `APP_SESSION_SECRET` to revoke all devices
 - [ ] Supabase anon key cannot read tables (RLS)

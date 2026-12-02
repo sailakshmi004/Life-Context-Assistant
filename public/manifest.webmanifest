@@ -1,0 +1,25 @@
+{
+  "name": "Awarely — Life Context Assistant",
+  "short_name": "Awarely",
+  "description": "Context-aware activity assistant that checks the weather forecast during each activity's scheduled window.",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f8fafc",
+  "theme_color": "#016ac8",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

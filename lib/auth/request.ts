@@ -1,10 +1,7 @@
 import type { NextRequest } from "next/server";
 import { verifySessionToken } from "./token";
-import {
-  SESSION_COOKIE_NAME,
-  getSessionSecret,
-  isValidCronSecret,
-} from "./passcode";
+import { isValidCronSecret } from "./secret";
+import { SESSION_COOKIE_NAME, getSessionSecret } from "./env";
 
 /**
  * Server-side authorization check for route handlers that may be invoked by
