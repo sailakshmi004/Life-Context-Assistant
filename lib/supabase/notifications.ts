@@ -51,11 +51,15 @@ export const notificationRepository = {
 
   async countUnread(): Promise<number> {
     const supabase = requireSupabase();
+    // Deliberately a GET (not `head: true`). Next.js can cache HEAD responses
+    // in its Data Cache, which previously froze the unread badge for days while
+    // the underlying rows had already been marked read.
     const { count, error } = await supabase
       .from("notifications")
-      .select("id", { count: "exact", head: true })
+      .select("id", { count: "exact" })
       .eq("is_read", false)
-      .is("dismissed_at", null);
+      .is("dismissed_at", null)
+      .limit(1);
 
     if (error) throw new Error(`Failed to count notifications: ${error.message}`);
     return count ?? 0;

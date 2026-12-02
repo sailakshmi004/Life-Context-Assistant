@@ -43,6 +43,12 @@ export function getSupabaseServerClient(): SupabaseClient | null {
         persistSession: false,
         autoRefreshToken: false,
       },
+      global: {
+        // Route handlers are dynamic, but Next can still cache individual
+        // fetch calls. Supabase reads must always reflect current rows.
+        fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+          fetch(input, { ...init, cache: "no-store" }),
+      },
     }
   );
 

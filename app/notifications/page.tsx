@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { AppNotification } from "@/types";
 import { formatRelativeTime, formatTimeDisplay } from "@/lib/utils";
+import { notifyNotificationsChanged } from "@/lib/notifications/events";
 
 type Filter = "all" | "unread" | "weather_alert" | "reminder";
 
@@ -51,7 +52,7 @@ export default function NotificationsPage() {
     setIsLoading(true);
     if (clearError) setError(null);
     try {
-      const response = await fetch("/api/notifications");
+      const response = await fetch("/api/notifications", { cache: "no-store" });
       const json = await response.json();
       if (!response.ok || !json.success) {
         throw new Error(json.error || "Failed to load notifications");
@@ -67,7 +68,37 @@ export default function NotificationsPage() {
   }, []);
 
   useEffect(() => {
-    fetchNotifications();
+    let cancelled = false;
+    let readTimer: number | undefined;
+
+    const load = async () => {
+      await fetchNotifications();
+      if (cancelled) return;
+
+      // Opening the notifications page counts as reading what is shown, so the
+      // header badge drops immediately instead of waiting for a poll.
+      readTimer = window.setTimeout(async () => {
+        try {
+          const response = await fetch("/api/notifications/read-all", {
+            method: "POST",
+          });
+          if (!response.ok || cancelled) return;
+          setNotifications((prev) =>
+            prev.map((item) => ({ ...item, isRead: true }))
+          );
+          notifyNotificationsChanged();
+        } catch {
+          /* non-critical: the user can still mark items manually */
+        }
+      }, 1200);
+    };
+
+    void load();
+
+    return () => {
+      cancelled = true;
+      if (readTimer) window.clearTimeout(readTimer);
+    };
   }, [fetchNotifications]);
 
   const runSync = async () => {
@@ -86,6 +117,7 @@ export default function NotificationsPage() {
         return;
       }
       await fetchNotifications(false);
+      notifyNotificationsChanged();
       setError(json.data?.errors?.length ? json.data.errors[0] : null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Alert check failed");
@@ -104,6 +136,7 @@ export default function NotificationsPage() {
         throw new Error(json.error || "Failed to mark notifications as read");
       }
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      notifyNotificationsChanged();
     } catch (err: unknown) {
       setError(
         err instanceof Error
@@ -137,6 +170,7 @@ export default function NotificationsPage() {
       if (!response.ok || !json.success) {
         throw new Error(json.error || "Failed to update notification");
       }
+      notifyNotificationsChanged();
     } catch (err: unknown) {
       setNotifications(previous);
       setError(
@@ -310,7 +344,30 @@ export default function NotificationsPage() {
                   )}
                 </div>
 
-                <div className="min-w-0 flex-1 space-y-1">
+                <div
+                  className={`min-w-0 flex-1 space-y-1 rounded-lg transition-colors ${
+                    notification.isRead
+                      ? ""
+                      : "cursor-pointer hover:bg-slate-50/80"
+                  }`}
+                  role={notification.isRead ? undefined : "button"}
+                  tabIndex={notification.isRead ? undefined : 0}
+                  title={notification.isRead ? undefined : "Mark as read"}
+                  onClick={() => {
+                    if (!notification.isRead) {
+                      void updateOne(notification.id, { isRead: true });
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      !notification.isRead &&
+                      (event.key === "Enter" || event.key === " ")
+                    ) {
+                      event.preventDefault();
+                      void updateOne(notification.id, { isRead: true });
+                    }
+                  }}
+                >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-slate-900">
                       {notification.title}

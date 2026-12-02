@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { Menu, Calendar, Bell, Settings } from "lucide-react";
 import { formatFullDate } from "@/lib/utils";
+import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/notifications/events";
 
 interface HeaderProps {
   onOpenMobileMenu: () => void;
@@ -23,7 +24,9 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
 
     const loadUnread = async () => {
       try {
-        const response = await fetch("/api/notifications?unread=1&limit=1");
+        const response = await fetch("/api/notifications?unread=1&limit=1", {
+          cache: "no-store",
+        });
         const json = await response.json();
         if (active && response.ok && json.success) {
           setUnreadCount(Number(json.unreadCount) || 0);
@@ -33,11 +36,28 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
       }
     };
 
-    loadUnread();
+    const handleChanged = () => {
+      void loadUnread();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") void loadUnread();
+    };
+
+    void loadUnread();
     const timer = window.setInterval(loadUnread, 60_000);
+
+    // Refresh immediately when a page marks something read, and whenever the
+    // tab becomes visible again (e.g. after using the app on another device).
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, handleChanged);
+    window.addEventListener("focus", handleChanged);
+    document.addEventListener("visibilitychange", handleVisibility);
+
     return () => {
       active = false;
       window.clearInterval(timer);
+      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, handleChanged);
+      window.removeEventListener("focus", handleChanged);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, []);
 

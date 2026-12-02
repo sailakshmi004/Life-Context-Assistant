@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getWeatherForecast } from "@/lib/weather/client";
+import { settingsRepository } from "@/lib/supabase/settings";
 import { publicErrorMessage } from "@/lib/api/error";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +12,18 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const location = searchParams.get("location") || "Hyderabad";
+    let location = searchParams.get("location")?.trim();
+
+    // Without an explicit location, follow the user's configured default
+    // instead of a hardcoded city.
+    if (!location) {
+      try {
+        const settings = await settingsRepository.get();
+        location = settings.defaultLocation;
+      } catch {
+        location = "Hyderabad";
+      }
+    }
 
     const weatherData = await getWeatherForecast(location);
 
