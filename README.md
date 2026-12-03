@@ -23,8 +23,9 @@ indoor drying rack — in-app and, optionally, as a browser push notification.
 - **Activities** — create, edit, delete, filter with counts, search, upcoming/past
   views, status changes, and a detail drawer with weather checks and notification
   history.
-- **Weather context** — live WeatherAPI forecast with a 15-minute cache; per-activity
-  location or an app-wide default.
+- **Weather context** — live WeatherAPI forecast with a 15-minute cache and
+  OpenStreetMap geocoding, so villages and hamlets resolve to coordinates instead
+  of failing as "unknown location". Per-activity location or an account default.
 - **Rules engine** — hourly overlap between the activity window and the forecast,
   using UTC epochs so timezones cannot shift the match. Rules cover rain, heat,
   wind, and humidity, selected per activity type.
@@ -293,6 +294,7 @@ Nginx + Certbot + cron, with the same `.env` and Supabase database.
 - Rule sets are derived from activity category/title; explicit overrides are not stored.
 - Recurring activities are not implemented.
 - Weather forecasts cover two days; further-out activities show no alert.
+- Very obscure place names may need "village, district, state" or coordinates.
 - Push is delivered per account, to that account's subscribed devices.
 - Password reset is manual (Settings → change password); no email delivery.
 - Optional email/SMS notifications are not implemented.

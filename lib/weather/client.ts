@@ -38,11 +38,14 @@ const WEATHER_TIMEOUT_MS = 8_000;
  * hangs until it times out even though IPv4 works, which silently degraded the
  * app to fallback weather. `family: 4` avoids that failure mode entirely.
  */
-function requestWeatherOnce(url: string): Promise<WeatherApiResponse> {
+function requestWeatherOnce(
+  url: string,
+  headers?: Record<string, string>
+): Promise<WeatherApiResponse> {
   return new Promise((resolve, reject) => {
     const req = httpsRequest(
       url,
-      { family: 4, timeout: WEATHER_TIMEOUT_MS },
+      { family: 4, timeout: WEATHER_TIMEOUT_MS, headers },
       (res) => {
         let body = "";
         res.setEncoding("utf8");
@@ -78,12 +81,15 @@ function requestWeatherOnce(url: string): Promise<WeatherApiResponse> {
  * Fetches weather with a small retry for transient network/5xx failures.
  * Client errors (4xx) are returned immediately because retrying will not help.
  */
-async function fetchWeatherWithRetry(url: string): Promise<WeatherApiResponse> {
+async function fetchWeatherWithRetry(
+  url: string,
+  headers?: Record<string, string>
+): Promise<WeatherApiResponse> {
   let lastError: unknown;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const response = await requestWeatherOnce(url);
+      const response = await requestWeatherOnce(url, headers);
       if (response.ok || response.status < 500) return response;
       lastError = new Error(`WeatherAPI responded with HTTP ${response.status}`);
     } catch (err: unknown) {
@@ -98,6 +104,112 @@ async function fetchWeatherWithRetry(url: string): Promise<WeatherApiResponse> {
   throw lastError instanceof Error
     ? lastError
     : new Error("WeatherAPI request failed");
+}
+
+const COORDS_PATTERN =
+  /^\s*-?\d{1,3}(?:\.\d+)?\s*,\s*-?\d{1,3}(?:\.\d+)?\s*$/;
+
+const GEOCODE_TIMEOUT_MS = 7_000;
+const geocodeCache = new Map<string, string | null>();
+
+interface GeoPoint {
+  lat: number;
+  lon: number;
+}
+
+function toQuery(point: GeoPoint): string {
+  return `${point.lat.toFixed(4)},${point.lon.toFixed(4)}`;
+}
+
+/** WeatherAPI's own place search (cities, towns, some villages). */
+async function searchWeatherApi(
+  apiKey: string,
+  query: string
+): Promise<string | null> {
+  try {
+    const url = `https://api.weatherapi.com/v1/search.json?key=${encodeURIComponent(
+      apiKey
+    )}&q=${encodeURIComponent(query)}`;
+    const response = await fetchWeatherWithRetry(url);
+    const results = Array.isArray(response.json) ? response.json : [];
+    const first = results[0];
+    if (first && typeof first.lat === "number" && typeof first.lon === "number") {
+      return toQuery({ lat: first.lat, lon: first.lon });
+    }
+  } catch {
+    /* fall through to OSM */
+  }
+  return null;
+}
+
+/**
+ * OpenStreetMap Nominatim resolves villages and hamlets that WeatherAPI does
+ * not index. Their usage policy requires an identifying User-Agent and caching.
+ */
+async function searchNominatim(query: string): Promise<string | null> {
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(
+      query
+    )}`;
+    const response = await fetchWeatherWithRetry(url, {
+      "User-Agent": "Awarely/0.2 (self-hosted life context assistant)",
+      Accept: "application/json",
+    });
+    const results = Array.isArray(response.json) ? response.json : [];
+    const first = results[0];
+    if (first?.lat && first?.lon) {
+      return toQuery({ lat: Number(first.lat), lon: Number(first.lon) });
+    }
+  } catch {
+    /* fall through to Photon */
+  }
+  return null;
+}
+
+/** Photon (Komoot) is a second OSM-backed geocoder with fuzzy matching. */
+async function searchPhoton(query: string): Promise<string | null> {
+  try {
+    const url = `https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(
+      query
+    )}`;
+    const response = await fetchWeatherWithRetry(url, {
+      "User-Agent": "Awarely/0.2 (self-hosted life context assistant)",
+    });
+    const feature = response.json?.features?.[0];
+    const coords = feature?.geometry?.coordinates;
+    if (Array.isArray(coords) && coords.length === 2) {
+      return toQuery({ lat: Number(coords[1]), lon: Number(coords[0]) });
+    }
+  } catch {
+    /* no result */
+  }
+  return null;
+}
+
+/**
+ * Turns a place name into coordinates. Coordinates pass through unchanged.
+ * Results (including misses) are cached so repeated syncs do not hammer the
+ * public geocoders.
+ */
+async function resolveLocation(
+  apiKey: string,
+  query: string
+): Promise<string | null> {
+  if (COORDS_PATTERN.test(query)) return query.trim().replace(/\s+/g, "");
+
+  const cacheKey = query.trim().toLowerCase();
+  if (geocodeCache.has(cacheKey)) return geocodeCache.get(cacheKey) ?? null;
+
+  // OSM first: WeatherAPI's search can fuzzy-match a village name to an
+  // unrelated city hundreds of kilometres away, while Nominatim resolves the
+  // actual settlement. WeatherAPI search stays as a last resort.
+  const resolved =
+    (await searchNominatim(query)) ??
+    (await searchPhoton(query)) ??
+    (await searchWeatherApi(apiKey, query));
+
+  geocodeCache.set(cacheKey, resolved);
+  return resolved;
 }
 
 /**
@@ -189,27 +301,57 @@ export async function getWeatherForecast(
   }
 
   try {
-    const url = `https://api.weatherapi.com/v1/forecast.json?key=${encodeURIComponent(
-      apiKey
-    )}&q=${encodeURIComponent(normalizedLoc)}&days=2&aqi=no&alerts=no`;
+    const forecastUrl = (query: string) =>
+      `https://api.weatherapi.com/v1/forecast.json?key=${encodeURIComponent(
+        apiKey
+      )}&q=${encodeURIComponent(query)}&days=2&aqi=no&alerts=no`;
 
-    const res = await fetchWeatherWithRetry(url);
+    // Resolve the place name to coordinates first. WeatherAPI's own gazetteer
+    // is thin for villages and its fuzzy matcher can silently pick a city
+    // hundreds of kilometres away ("Janardhanavaram, Andhra Pradesh" -> Kadapa).
+    // OSM's Nominatim resolves the actual settlement.
+    const resolved = await resolveLocation(apiKey, normalizedLoc);
+    const looksLikeCoords = COORDS_PATTERN.test(normalizedLoc);
+
+    let res = await fetchWeatherWithRetry(
+      forecastUrl(resolved ?? normalizedLoc)
+    );
+    let data = res.json;
+
+    // Fall back to the raw name: WeatherAPI may know a place OSM does not.
+    if ((!res.ok || data?.error) && resolved && !looksLikeCoords) {
+      const direct = await fetchWeatherWithRetry(forecastUrl(normalizedLoc));
+      if (direct.ok && !direct.json?.error) {
+        res = direct;
+        data = direct.json;
+      }
+    }
 
     if (!res.ok) {
-      log("warn", "weather", `WeatherAPI returned status ${res.status}; using fallback`);
+      const apiMessage =
+        typeof data?.error?.message === "string" ? data.error.message : null;
+      log(
+        "warn",
+        "weather",
+        `WeatherAPI returned status ${res.status}; using fallback`
+      );
       return generateFallbackForecast(
         normalizedLoc,
-        `WeatherAPI returned HTTP ${res.status}.`
+        apiMessage
+          ? `WeatherAPI: ${apiMessage}`
+          : `WeatherAPI returned HTTP ${res.status}.`
       );
     }
 
-    const data = res.json;
-
     if (data.error) {
       log("warn", "weather", `WeatherAPI error: ${data.error.message}`);
+      const message = String(data.error.message || "").toLowerCase();
+      const notFound = message.includes("no matching location");
       return generateFallbackForecast(
         normalizedLoc,
-        `WeatherAPI error: ${data.error.message}`
+        notFound
+          ? `No weather location matched “${normalizedLoc}”. Try “Village, District, State” or coordinates like 16.9669,80.8649.`
+          : `WeatherAPI error: ${data.error.message}`
       );
     }
 
@@ -273,8 +415,12 @@ export async function getWeatherForecast(
       forecastNote = `Rain showers expected (${maxChance}% chance) between ${firstHour} and ${lastHour}.`;
     }
 
+    // Keep the name the user searched for (e.g. a village) rather than the
+    // nearest station WeatherAPI resolved the coordinates to.
+    const displayLocation = normalizedLoc;
+
     const currentSummary: WeatherSummary = {
-      location: data.location.name,
+      location: displayLocation,
       region: data.location.region,
       country: data.location.country,
       condition: data.current.condition.text,
@@ -294,7 +440,7 @@ export async function getWeatherForecast(
     };
 
     const result: WeatherContextData = {
-      location: data.location.name,
+      location: displayLocation,
       region: data.location.region,
       country: data.location.country,
       current: currentSummary,
