@@ -50,10 +50,11 @@ function ensureVapid(): boolean {
 }
 
 /**
- * Sends a notification to every stored subscription and prunes endpoints the
- * push service reports as gone (404/410).
+ * Sends a notification to one user's stored subscriptions and prunes endpoints
+ * the push service reports as gone (404/410).
  */
-export async function sendPushToAll(
+export async function sendPushToUser(
+  userId: string,
   payload: PushPayload
 ): Promise<PushSendResult> {
   const result: PushSendResult = {
@@ -70,7 +71,8 @@ export async function sendPushToAll(
   const supabase = requireSupabase();
   const { data, error } = await supabase
     .from("push_subscriptions")
-    .select("*");
+    .select("*")
+    .eq("user_id", userId);
 
   if (error) throw new Error(`Failed to load push subscriptions: ${error.message}`);
 
@@ -119,6 +121,7 @@ export async function sendPushToAll(
     await supabase
       .from("push_subscriptions")
       .delete()
+      .eq("user_id", userId)
       .in("endpoint", deadEndpoints);
   }
 
@@ -126,6 +129,7 @@ export async function sendPushToAll(
     await supabase
       .from("push_subscriptions")
       .update({ last_used_at: new Date().toISOString() })
+      .eq("user_id", userId)
       .in("endpoint", liveEndpoints);
   }
 

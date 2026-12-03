@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSupabase } from "@/lib/supabase/require-client";
 import { publicErrorMessage } from "@/lib/api/error";
+import { resolveUserId, unauthorizedResponse } from "@/lib/api/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,6 +12,9 @@ interface SubscriptionBody {
 }
 
 export async function POST(request: NextRequest) {
+  const userId = await resolveUserId(request);
+  if (!userId) return unauthorizedResponse();
+
   let body: SubscriptionBody;
   try {
     body = (await request.json()) as SubscriptionBody;
@@ -37,12 +41,13 @@ export async function POST(request: NextRequest) {
     const supabase = requireSupabase();
     const { error } = await supabase.from("push_subscriptions").upsert(
       {
+        user_id: userId,
         endpoint,
         p256dh,
         auth,
         user_agent: request.headers.get("user-agent"),
       },
-      { onConflict: "endpoint" }
+      { onConflict: "user_id,endpoint" }
     );
 
     if (error)

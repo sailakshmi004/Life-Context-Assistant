@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isAuthorizedRequest } from "@/lib/auth/request";
+import { isAuthorizedRequest, isCronRequest, getSessionUserId } from "@/lib/auth/request";
 import { syncNotifications } from "@/lib/notifications/sync";
 import { publicErrorMessage } from "@/lib/api/error";
 
@@ -21,7 +21,10 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await syncNotifications();
+    // The scheduler runs every account; a signed-in user only refreshes theirs.
+    const cron = isCronRequest(request);
+    const userId = cron ? undefined : (await getSessionUserId(request)) ?? undefined;
+    const result = await syncNotifications(userId);
     return NextResponse.json({ success: true, data: result });
   } catch (error: unknown) {
     console.error("[POST /api/notifications/sync] Error:", error);

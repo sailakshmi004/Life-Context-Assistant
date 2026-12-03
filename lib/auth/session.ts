@@ -4,16 +4,17 @@ import { SESSION_COOKIE_NAME, SESSION_TTL_SECONDS } from "./env";
 
 export { SESSION_COOKIE_NAME, SESSION_TTL_SECONDS };
 
-/** Creates a signed `<expiry>.<hmac>` session token (Edge-compatible format). */
+/** Creates a signed `<userId>.<expiry>.<hmac>` session token. */
 export function signSessionToken(
   secret: string,
+  userId: string,
   ttlSeconds: number = SESSION_TTL_SECONDS
 ): string {
   const expiry = Math.floor(Date.now() / 1000) + ttlSeconds;
   const signature = createHmac("sha256", secret)
-    .update(String(expiry))
+    .update(`${userId}.${expiry}`)
     .digest("base64url");
-  return `${expiry}.${signature}`;
+  return `${userId}.${expiry}.${signature}`;
 }
 
 /**

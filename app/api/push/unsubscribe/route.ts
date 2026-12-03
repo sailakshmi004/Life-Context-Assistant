@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSupabase } from "@/lib/supabase/require-client";
 import { publicErrorMessage } from "@/lib/api/error";
+import { resolveUserId, unauthorizedResponse } from "@/lib/api/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
+  const userId = await resolveUserId(request);
+  if (!userId) return unauthorizedResponse();
+
   let body: unknown;
   try {
     body = await request.json();
@@ -33,6 +37,7 @@ export async function POST(request: NextRequest) {
     const { error } = await supabase
       .from("push_subscriptions")
       .delete()
+      .eq("user_id", userId)
       .eq("endpoint", endpoint);
 
     if (error)

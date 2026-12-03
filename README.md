@@ -33,8 +33,9 @@ indoor drying rack — in-app and, optionally, as a browser push notification.
   read/dismiss state and automatic resolution when the forecast clears.
 - **Browser push** — VAPID web push with a service worker, delivered by a
   scheduler container even when the site is closed.
-- **Email + password sign-in** — one scrypt-hashed account, signed httpOnly
-  cookie protecting every page and API route, plus locked-down database RLS.
+- **Multi-user accounts** — email/password sign-up, scrypt-hashed passwords, and
+  a signed httpOnly session cookie. Each account only sees its own activities,
+  notifications, settings and push devices.
 - **Settings** — default location, alert generation, push enable/disable, manual
   sync, diagnostics, and sign-out.
 - **Self-hosted deployment** — Docker Compose + Caddy (automatic HTTPS) + scheduler.
@@ -61,7 +62,8 @@ indoor drying rack — in-app and, optionally, as a browser push notification.
 app/
   api/
     activities/            GET/POST, GET/PATCH/DELETE by id
-    auth/login, auth/lock  Sign-in and sign-out
+    auth/login, auth/signup Sign-in, sign-up, sign-out
+    auth/me, auth/password  Profile and password change
     health/                Public liveness probe
     notifications/         List, sync, read-all, PATCH by id
     push/                  Public key, subscribe, unsubscribe
@@ -71,14 +73,16 @@ app/
   dashboard/               Context dashboard (also served at /)
   notifications/           Persisted alert feed
   settings/                Preferences, push, diagnostics, lock
-  login/                   Sign-in screen
+  login/  signup/          Account screens
+  page.tsx                 Marketing landing page
   weather/                 Forecast explorer + geolocation
 components/
   activities/  dashboard/  layout/  ui/
 lib/
   auth/                    Session signing, password hashing, request guard
   notifications/           Candidate builder + server sync orchestration
-  push/                    Server sender + browser subscription helpers
+  push/                    Per-user push sender + browser helpers
+  supabase/users.ts        Account records and password hashes
   rules/engine.ts          Forecast-vs-activity overlap evaluator
   supabase/                Server client + repositories
   weather/client.ts        WeatherAPI client with cache/fallback
@@ -108,10 +112,16 @@ cp .env.example .env.local   # fill in Supabase + WeatherAPI + secrets
 npm run dev
 ```
 
-Open <http://localhost:3000>. Sign in with `APP_LOGIN_EMAIL` and the password
-whose scrypt hash is stored in `APP_PASSWORD_HASH`. Create the hash with
-`npm run hash-password -- "your password"`. Production fails closed when either
-value is missing.
+Open <http://localhost:3000> and create an account from the sign-up page. On a
+fresh database, run the migrations first:
+
+```bash
+npm run db:migrate -- supabase/migrations/20261203000000_multi_user.sql
+```
+
+`APP_LOGIN_EMAIL` + `APP_PASSWORD_HASH` seed the first (owner) account when you
+run `node scripts/backfill-owner.mjs`, which also assigns pre-existing rows to
+that account. Generate the hash with `npm run hash-password -- "your password"`.
 
 ### Useful scripts
 
@@ -135,8 +145,8 @@ npm run db:migrate        # apply migration via DATABASE_URL (no SQL Editor)
 | `SITE_ADDRESS` | Caddy hostname (direct mode) or `:80` for local HTTP |
 | `HTTP_PORT` / `HTTPS_PORT` | Host ports for direct Caddy mode |
 | `APP_PORT` | Loopback app port for shared-proxy mode |
-| `APP_LOGIN_EMAIL` | email for the single sign-in account |
-| `APP_PASSWORD_HASH` | scrypt hash from `npm run hash-password` |
+| `APP_LOGIN_EMAIL` | seeds the first account (backfill script) |
+| `APP_PASSWORD_HASH` | scrypt hash for that seed account |
 | `APP_SESSION_SECRET` | HMAC key for 30-day session cookies |
 | `CRON_SECRET` | scheduler → sync endpoint secret |
 | `SUPABASE_URL` | Supabase project URL |
@@ -214,8 +224,9 @@ on an open browser tab. Past notifications remain as history.
 
 ## Security model
 
-- Single user, **no public sign-up**. Email + password sign-in issues a 30-day
-  signed cookie.
+- Email/password accounts with public sign-up. Sessions are 30-day signed
+  cookies carrying the user id.
+- Every query is scoped by `user_id`; cross-account reads return 404.
 - Every page and `/api/*` route is protected by `middleware.ts` (only
   `/api/health`, `/api/auth/login`, the login page, and static assets are public).
 - The scheduler authenticates with `x-cron-secret: $CRON_SECRET`.
@@ -227,7 +238,9 @@ on an open browser tab. Past notifications remain as history.
 - Rate limiting is process-local; run a single app container unless you replace it
   with a shared limiter.
 - Changing the password alone does **not** revoke existing sessions. Rotate
-  `APP_SESSION_SECRET` to invalidate every session immediately.
+  `APP_SESSION_SECRET` to invalidate every session for every account.
+- There is no email-based password reset (no mail server); users can change their
+  password from Settings.
 - Public 500 responses return stable messages; database/provider details are logged
   server-side only.
 - A Content-Security-Policy restricts scripts, connections, frames, and images to
@@ -260,7 +273,8 @@ Nginx + Certbot + cron, with the same `.env` and Supabase database.
 
 | Symptom | Fix |
 | --- | --- |
-| “Server is not configured” | Set `APP_LOGIN_EMAIL`, `APP_PASSWORD_HASH` and `APP_SESSION_SECRET`; restart |
+| “Server is not configured” | Set `APP_SESSION_SECRET`; restart the app |
+| “Incorrect email or password” on a fresh DB | Run `node scripts/backfill-owner.mjs` to seed the owner account |
 | Database unavailable | Check `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`; run the schema |
 | `Could not find the table ...` | Apply the SQL migrations |
 | Weather always fallback | Invalid/quota-limited `WEATHER_API_KEY` |
@@ -279,7 +293,8 @@ Nginx + Certbot + cron, with the same `.env` and Supabase database.
 - Rule sets are derived from activity category/title; explicit overrides are not stored.
 - Recurring activities are not implemented.
 - Weather forecasts cover two days; further-out activities show no alert.
-- Push is per-deployment; there is no multi-user account model.
+- Push is delivered per account, to that account's subscribed devices.
+- Password reset is manual (Settings → change password); no email delivery.
 - Optional email/SMS notifications are not implemented.
 
 ### Next ideas
@@ -291,4 +306,4 @@ Nginx + Certbot + cron, with the same `.env` and Supabase database.
 5. Per-activity timezones and travel-aware location handling
 6. More provider data: air quality, UV, storms
 7. Admin analytics for alert usefulness
-8. Multi-user accounts with per-user RLS
+8. Email verification and password reset

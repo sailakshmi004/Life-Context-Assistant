@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { activityRepository } from "@/lib/supabase/activities";
 import { validateCreateActivityInput } from "@/lib/validations/activity";
 import { publicErrorMessage } from "@/lib/api/error";
+import { resolveUserId, unauthorizedResponse } from "@/lib/api/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -10,17 +11,19 @@ export const dynamic = "force-dynamic";
  * Fetches all activities, supporting optional filtering by status and category.
  */
 export async function GET(request: NextRequest) {
+  const userId = await resolveUserId(request);
+  if (!userId) return unauthorizedResponse();
+
   try {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status") || undefined;
     const category = searchParams.get("category") || undefined;
     const search = searchParams.get("search") || undefined;
 
-    const { activities, isLiveSupabase } = await activityRepository.getAll({
-      status,
-      category,
-      search,
-    });
+    const { activities, isLiveSupabase } = await activityRepository.getAll(
+      userId,
+      { status, category, search }
+    );
 
     return NextResponse.json(
       {
@@ -46,6 +49,9 @@ export async function GET(request: NextRequest) {
  * Creates a new activity with payload validation.
  */
 export async function POST(request: NextRequest) {
+  const userId = await resolveUserId(request);
+  if (!userId) return unauthorizedResponse();
+
   try {
     let body: unknown;
     try {
@@ -71,6 +77,7 @@ export async function POST(request: NextRequest) {
     }
 
     const { activity, isLiveSupabase } = await activityRepository.create(
+      userId,
       validation.data
     );
 

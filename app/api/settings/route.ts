@@ -2,13 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { settingsRepository } from "@/lib/supabase/settings";
 import { isPushConfigured } from "@/lib/push/server";
 import { publicErrorMessage } from "@/lib/api/error";
+import { resolveUserId, unauthorizedResponse } from "@/lib/api/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const userId = await resolveUserId(request);
+  if (!userId) return unauthorizedResponse();
+
   try {
-    const settings = await settingsRepository.get();
+    const settings = await settingsRepository.get(userId);
     return NextResponse.json({
       success: true,
       data: settings,
@@ -27,6 +31,9 @@ export async function GET() {
 }
 
 export async function PATCH(request: NextRequest) {
+  const userId = await resolveUserId(request);
+  if (!userId) return unauthorizedResponse();
+
   let body: unknown;
   try {
     body = await request.json();
@@ -98,7 +105,7 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
-    const settings = await settingsRepository.update(update);
+    const settings = await settingsRepository.update(userId, update);
     return NextResponse.json({ success: true, data: settings });
   } catch (error: unknown) {
     console.error("[PATCH /api/settings] Error:", error);

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { notificationRepository } from "@/lib/supabase/notifications";
 import { publicErrorMessage } from "@/lib/api/error";
+import { resolveUserId, unauthorizedResponse } from "@/lib/api/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,6 +11,9 @@ interface RouteParams {
 }
 
 export async function PATCH(request: NextRequest, { params }: RouteParams) {
+  const userId = await resolveUserId(request);
+  if (!userId) return unauthorizedResponse();
+
   const { id } = params;
 
   let body: unknown;
@@ -26,7 +30,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
 
   try {
     if (payload.dismissed === true) {
-      const ok = await notificationRepository.dismiss(id);
+      const ok = await notificationRepository.dismiss(userId, id);
       if (!ok)
         return NextResponse.json(
           { success: false, error: "Notification not found." },
@@ -36,7 +40,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     }
 
     if (typeof payload.isRead === "boolean") {
-      const ok = await notificationRepository.markRead(id, payload.isRead);
+      const ok = await notificationRepository.markRead(userId, id, payload.isRead);
       if (!ok)
         return NextResponse.json(
           { success: false, error: "Notification not found." },

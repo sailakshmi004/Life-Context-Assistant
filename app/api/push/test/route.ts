@@ -1,11 +1,15 @@
-import { NextResponse } from "next/server";
-import { isPushConfigured, sendPushToAll } from "@/lib/push/server";
+import { NextRequest, NextResponse } from "next/server";
+import { isPushConfigured, sendPushToUser } from "@/lib/push/server";
 import { publicErrorMessage } from "@/lib/api/error";
+import { resolveUserId, unauthorizedResponse } from "@/lib/api/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST() {
+export async function POST(request: NextRequest) {
+  const userId = await resolveUserId(request);
+  if (!userId) return unauthorizedResponse();
+
   if (!isPushConfigured()) {
     return NextResponse.json(
       {
@@ -18,7 +22,7 @@ export async function POST() {
   }
 
   try {
-    const result = await sendPushToAll({
+    const result = await sendPushToUser(userId, {
       title: "Awarely test notification",
       body: "Push notifications are working. You will receive weather conflicts and reminders here.",
       url: "/notifications",

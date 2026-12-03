@@ -16,7 +16,13 @@ export function AppShell({ children }: AppShellProps) {
 
   // Sign-in screens are intentionally chrome-free (no header, sidebar, or
   // authenticated API calls).
-  if (pathname === "/login" || pathname === "/unlock") {
+  const chromeless =
+    pathname === "/" ||
+    pathname === "/login" ||
+    pathname === "/signup" ||
+    pathname === "/unlock";
+
+  if (chromeless) {
     return <>{children}</>;
   }
 

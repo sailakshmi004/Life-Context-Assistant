@@ -32,11 +32,15 @@ export interface NotificationListOptions {
 }
 
 export const notificationRepository = {
-  async list(options: NotificationListOptions = {}): Promise<AppNotification[]> {
+  async list(
+    userId: string,
+    options: NotificationListOptions = {}
+  ): Promise<AppNotification[]> {
     const supabase = requireSupabase();
     let query = supabase
       .from("notifications")
       .select("*")
+      .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .limit(options.limit ?? 100);
 
@@ -49,7 +53,7 @@ export const notificationRepository = {
     return ((data ?? []) as NotificationRow[]).map(mapRowToNotification);
   },
 
-  async countUnread(): Promise<number> {
+  async countUnread(userId: string): Promise<number> {
     const supabase = requireSupabase();
     // Deliberately a GET (not `head: true`). Next.js can cache HEAD responses
     // in its Data Cache, which previously froze the unread badge for days while
@@ -57,6 +61,7 @@ export const notificationRepository = {
     const { count, error } = await supabase
       .from("notifications")
       .select("id", { count: "exact" })
+      .eq("user_id", userId)
       .eq("is_read", false)
       .is("dismissed_at", null)
       .limit(1);
@@ -65,12 +70,16 @@ export const notificationRepository = {
     return count ?? 0;
   },
 
-  async existingDedupeKeys(keys: string[]): Promise<Set<string>> {
+  async existingDedupeKeys(
+    userId: string,
+    keys: string[]
+  ): Promise<Set<string>> {
     if (keys.length === 0) return new Set();
     const supabase = requireSupabase();
     const { data, error } = await supabase
       .from("notifications")
       .select("dedupe_key")
+      .eq("user_id", userId)
       .in("dedupe_key", keys);
 
     if (error) throw new Error(`Failed to check notifications: ${error.message}`);
@@ -86,6 +95,7 @@ export const notificationRepository = {
    * Returns the rows that were actually inserted.
    */
   async createMany(
+    userId: string,
     candidates: NotificationCandidate[]
   ): Promise<AppNotification[]> {
     if (candidates.length === 0) return [];
@@ -95,6 +105,7 @@ export const notificationRepository = {
       .from("notifications")
       .upsert(
         candidates.map((candidate) => ({
+          user_id: userId,
           activity_id: candidate.activityId,
           type: candidate.type,
           severity: candidate.severity,
@@ -104,7 +115,7 @@ export const notificationRepository = {
           scheduled_for: candidate.scheduledFor,
           dedupe_key: candidate.dedupeKey,
         })),
-        { onConflict: "dedupe_key", ignoreDuplicates: true }
+        { onConflict: "user_id,dedupe_key", ignoreDuplicates: true }
       )
       .select();
 
@@ -118,6 +129,7 @@ export const notificationRepository = {
    * rather than create an unlimited history.
    */
   async upsertMany(
+    userId: string,
     candidates: NotificationCandidate[]
   ): Promise<AppNotification[]> {
     if (candidates.length === 0) return [];
@@ -127,6 +139,7 @@ export const notificationRepository = {
       .from("notifications")
       .upsert(
         candidates.map((candidate) => ({
+          user_id: userId,
           activity_id: candidate.activityId,
           type: candidate.type,
           severity: candidate.severity,
@@ -138,7 +151,7 @@ export const notificationRepository = {
           is_read: false,
           dismissed_at: null,
         })),
-        { onConflict: "dedupe_key" }
+        { onConflict: "user_id,dedupe_key" }
       )
       .select();
 
@@ -151,12 +164,14 @@ export const notificationRepository = {
    * activities. Used to detect forecast changes and reactivation.
    */
   async listWeatherAlertsForUpcoming(
+    userId: string,
     sinceIso: string
   ): Promise<AppNotification[]> {
     const supabase = requireSupabase();
     const { data, error } = await supabase
       .from("notifications")
       .select("*")
+      .eq("user_id", userId)
       .eq("type", "weather_alert")
       .gte("scheduled_for", sinceIso)
       .order("scheduled_for", { ascending: true });
@@ -171,6 +186,7 @@ export const notificationRepository = {
    * previously resolved conflict returns.
    */
   async updateWeatherAlert(
+    userId: string,
     id: string,
     input: {
       message: string;
@@ -188,6 +204,7 @@ export const notificationRepository = {
         dismissed_at: null,
         is_read: false,
       })
+      .eq("user_id", userId)
       .eq("id", id)
       .select("id");
 
@@ -196,7 +213,7 @@ export const notificationRepository = {
     return Boolean(data && data.length > 0);
   },
 
-  async dismissByIds(ids: string[]): Promise<number> {
+  async dismissByIds(userId: string, ids: string[]): Promise<number> {
     if (ids.length === 0) return 0;
     const supabase = requireSupabase();
     const { data, error } = await supabase
@@ -205,6 +222,7 @@ export const notificationRepository = {
         dismissed_at: new Date().toISOString(),
         is_read: true,
       })
+      .eq("user_id", userId)
       .in("id", ids)
       .select("id");
 
@@ -217,7 +235,10 @@ export const notificationRepository = {
    * Dismisses active weather/reminder notifications for an activity, e.g. when
    * the user completes or cancels it.
    */
-  async dismissActiveForActivity(activityId: string): Promise<number> {
+  async dismissActiveForActivity(
+    userId: string,
+    activityId: string
+  ): Promise<number> {
     const supabase = requireSupabase();
     const { data, error } = await supabase
       .from("notifications")
@@ -225,6 +246,7 @@ export const notificationRepository = {
         dismissed_at: new Date().toISOString(),
         is_read: true,
       })
+      .eq("user_id", userId)
       .eq("activity_id", activityId)
       .in("type", ["weather_alert", "reminder"])
       .is("dismissed_at", null)
@@ -237,8 +259,11 @@ export const notificationRepository = {
     return data?.length ?? 0;
   },
 
-  async createCompletion(activity: Activity): Promise<AppNotification | null> {
-    const created = await this.createMany([
+  async createCompletion(
+    userId: string,
+    activity: Activity
+  ): Promise<AppNotification | null> {
+    const created = await this.createMany(userId, [
       {
         activityId: activity.id,
         type: "activity_completed",
@@ -253,11 +278,16 @@ export const notificationRepository = {
     return created[0] ?? null;
   },
 
-  async markRead(id: string, isRead = true): Promise<boolean> {
+  async markRead(
+    userId: string,
+    id: string,
+    isRead = true
+  ): Promise<boolean> {
     const supabase = requireSupabase();
     const { data, error } = await supabase
       .from("notifications")
       .update({ is_read: isRead })
+      .eq("user_id", userId)
       .eq("id", id)
       .select("id");
 
@@ -265,11 +295,12 @@ export const notificationRepository = {
     return Boolean(data && data.length > 0);
   },
 
-  async dismiss(id: string): Promise<boolean> {
+  async dismiss(userId: string, id: string): Promise<boolean> {
     const supabase = requireSupabase();
     const { data, error } = await supabase
       .from("notifications")
       .update({ dismissed_at: new Date().toISOString(), is_read: true })
+      .eq("user_id", userId)
       .eq("id", id)
       .select("id");
 
@@ -277,11 +308,12 @@ export const notificationRepository = {
     return Boolean(data && data.length > 0);
   },
 
-  async markAllRead(): Promise<number> {
+  async markAllRead(userId: string): Promise<number> {
     const supabase = requireSupabase();
     const { data, error } = await supabase
       .from("notifications")
       .update({ is_read: true })
+      .eq("user_id", userId)
       .eq("is_read", false)
       .is("dismissed_at", null)
       .select("id");
@@ -294,13 +326,17 @@ export const notificationRepository = {
    * Auto-resolves upcoming weather alerts that no longer match the current
    * forecast. Past alerts are left intact as history.
    */
-  async resolveStaleWeatherAlerts(activeKeys: string[]): Promise<number> {
+  async resolveStaleWeatherAlerts(
+    userId: string,
+    activeKeys: string[]
+  ): Promise<number> {
     const supabase = requireSupabase();
     const sixHoursAgo = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
 
     const { data, error } = await supabase
       .from("notifications")
       .select("id, dedupe_key")
+      .eq("user_id", userId)
       .eq("type", "weather_alert")
       .is("dismissed_at", null)
       .gte("scheduled_for", sixHoursAgo);
@@ -321,6 +357,7 @@ export const notificationRepository = {
         dismissed_at: new Date().toISOString(),
         is_read: true,
       })
+      .eq("user_id", userId)
       .in("id", staleIds);
 
     if (updateError)

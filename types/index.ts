@@ -44,6 +44,7 @@ export interface RuleFinding {
  */
 export interface ActivityRow {
   id: string;
+  user_id: string | null;
   title: string;
   description: string | null;
   category: ActivityCategory;
@@ -221,6 +222,7 @@ export type NotificationSeverity = "info" | "warning" | "danger";
  */
 export interface NotificationRow {
   id: string;
+  user_id: string | null;
   activity_id: string | null;
   type: NotificationType;
   severity: NotificationSeverity;
@@ -268,8 +270,27 @@ export interface NotificationCandidate {
   dedupeKey: string;
 }
 
-export interface AppSettingsRow {
+/**
+ * Public user record (never includes the password hash).
+ */
+export interface User {
   id: string;
+  email: string;
+  name: string | null;
+  createdAt: string;
+}
+
+export interface UserRow {
+  id: string;
+  email: string;
+  name: string | null;
+  password_hash: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AppSettingsRow {
+  user_id: string;
   default_location: string;
   notifications_enabled: boolean;
   push_enabled: boolean;
@@ -291,6 +312,7 @@ export interface AppSettings {
 
 export interface PushSubscriptionRow {
   id: string;
+  user_id: string | null;
   endpoint: string;
   p256dh: string;
   auth: string;

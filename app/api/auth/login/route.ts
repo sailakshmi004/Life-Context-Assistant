@@ -1,13 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  getLoginEmail,
-  getPasswordHash,
-  getSessionSecret,
-} from "@/lib/auth/env";
+import { getSessionSecret } from "@/lib/auth/env";
 import { verifyPassword } from "@/lib/auth/password";
 import { isSecretCorrect } from "@/lib/auth/secret";
 import { attachSessionCookie, signSessionToken } from "@/lib/auth/session";
 import { FixedWindowRateLimiter } from "@/lib/auth/rate-limit";
+import { userRepository } from "@/lib/supabase/users";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +12,10 @@ export const dynamic = "force-dynamic";
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 8;
 const loginLimiter = new FixedWindowRateLimiter(MAX_ATTEMPTS, WINDOW_MS);
+
+// Used when the email does not exist so both failure paths cost the same.
+const DUMMY_HASH =
+  "scrypt:00000000000000000000000000000000:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
 function getClientKey(request: NextRequest): string {
   // Nginx sets X-Real-IP to the actual peer address. Prefer it, and use the
@@ -36,16 +37,12 @@ function getClientKey(request: NextRequest): string {
 }
 
 export async function POST(request: NextRequest) {
-  const email = getLoginEmail();
-  const passwordHash = getPasswordHash();
   const secret = getSessionSecret();
-
-  if (!email || !passwordHash || !secret) {
+  if (!secret) {
     return NextResponse.json(
       {
         success: false,
-        error:
-          "Server is not configured. Set APP_LOGIN_EMAIL, APP_PASSWORD_HASH and APP_SESSION_SECRET.",
+        error: "Server is not configured. Set APP_SESSION_SECRET.",
       },
       { status: 503 }
     );
@@ -70,26 +67,46 @@ export async function POST(request: NextRequest) {
   }
 
   const payload = (body ?? {}) as { email?: unknown; password?: unknown };
-  const candidateEmail =
+  const email =
     typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
-  const candidatePassword =
-    typeof payload.password === "string" ? payload.password : "";
+  const password = typeof payload.password === "string" ? payload.password : "";
 
-  // Both checks always run so a wrong email and a wrong password take a
-  // similar amount of time (no account-enumeration oracle).
-  const emailCorrect = isSecretCorrect(candidateEmail, email);
-  const passwordCorrect = verifyPassword(candidatePassword, passwordHash);
-
-  if (!emailCorrect || !passwordCorrect) {
-    loginLimiter.recordFailure(key);
+  if (!email || !password) {
     return NextResponse.json(
-      { success: false, error: "Incorrect email or password." },
-      { status: 401 }
+      { success: false, error: "Email and password are required." },
+      { status: 400 }
     );
   }
 
-  loginLimiter.reset(key);
+  try {
+    const user = await userRepository.findByEmail(email);
 
-  const response = NextResponse.json({ success: true });
-  return attachSessionCookie(response, request, signSessionToken(secret));
+    // Always run a hash verification so a missing account is not faster.
+    const passwordCorrect = verifyPassword(
+      password,
+      user?.passwordHash ?? DUMMY_HASH
+    );
+    const emailCorrect = user ? isSecretCorrect(email, user.email) : false;
+
+    if (!user || !passwordCorrect || !emailCorrect) {
+      loginLimiter.recordFailure(key);
+      return NextResponse.json(
+        { success: false, error: "Incorrect email or password." },
+        { status: 401 }
+      );
+    }
+
+    loginLimiter.reset(key);
+    const response = NextResponse.json({
+      success: true,
+      data: { id: user.id, email: user.email, name: user.name },
+    });
+    return attachSessionCookie(response, request, signSessionToken(secret, user.id));
+  } catch (error: unknown) {
+    console.error("[POST /api/auth/login] Error:", error);
+    return NextResponse.json(
+      { success: false, error: "Unable to sign in right now." },
+      { status: 500 }
+    );
+  }
 }

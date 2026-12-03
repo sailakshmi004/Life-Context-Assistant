@@ -48,7 +48,10 @@ export const activityRepository = {
   /**
    * Fetches all activities from Supabase, optionally filtered.
    */
-  async getAll(filters: ActivityFilterOptions = {}): Promise<{
+  async getAll(
+    userId: string,
+    filters: ActivityFilterOptions = {}
+  ): Promise<{
     activities: Activity[];
     isLiveSupabase: boolean;
   }> {
@@ -57,6 +60,7 @@ export const activityRepository = {
     let query = supabase
       .from("activities")
       .select("*")
+      .eq("user_id", userId)
       .order("start_time", { ascending: true });
 
     if (filters.status) query = query.eq("status", filters.status);
@@ -83,11 +87,12 @@ export const activityRepository = {
    * Returns counts by category and status for the current activity list.
    * Small single-user dataset, so aggregation in JS keeps the query simple.
    */
-  async getFacets(): Promise<ActivityFacets> {
+  async getFacets(userId: string): Promise<ActivityFacets> {
     const supabase = requireSupabase();
     const { data, error } = await supabase
       .from("activities")
-      .select("category,status");
+      .select("category,status")
+      .eq("user_id", userId);
 
     if (error) throw new Error(`Failed to load activity facets: ${error.message}`);
 
@@ -110,11 +115,12 @@ export const activityRepository = {
   /**
    * Fetches a single activity by its ID.
    */
-  async getById(id: string): Promise<Activity | null> {
+  async getById(userId: string, id: string): Promise<Activity | null> {
     const supabase = requireSupabase();
     const { data, error } = await supabase
       .from("activities")
       .select("*")
+      .eq("user_id", userId)
       .eq("id", id)
       .maybeSingle();
 
@@ -125,7 +131,10 @@ export const activityRepository = {
   /**
    * Creates a new activity.
    */
-  async create(input: CreateActivityInput): Promise<{
+  async create(
+    userId: string,
+    input: CreateActivityInput
+  ): Promise<{
     activity: Activity;
     isLiveSupabase: boolean;
   }> {
@@ -134,6 +143,7 @@ export const activityRepository = {
     const { data, error } = await supabase
       .from("activities")
       .insert({
+        user_id: userId,
         title: input.title,
         description: input.description ?? null,
         category: input.category,
@@ -158,6 +168,7 @@ export const activityRepository = {
    * Partially updates an activity by ID.
    */
   async update(
+    userId: string,
     id: string,
     input: UpdateActivityInput
   ): Promise<Activity | null> {
@@ -181,6 +192,7 @@ export const activityRepository = {
     const { data, error } = await supabase
       .from("activities")
       .update(updatePayload)
+      .eq("user_id", userId)
       .eq("id", id)
       .select()
       .maybeSingle();
@@ -192,11 +204,12 @@ export const activityRepository = {
   /**
    * Deletes an activity by ID.
    */
-  async delete(id: string): Promise<boolean> {
+  async delete(userId: string, id: string): Promise<boolean> {
     const supabase = requireSupabase();
     const { data, error } = await supabase
       .from("activities")
       .delete()
+      .eq("user_id", userId)
       .eq("id", id)
       .select("id");
 

@@ -19,6 +19,7 @@ import {
   SecurityCard,
   SystemStatusCard,
 } from "@/components/settings/SettingsStatusCards";
+import { AccountCard } from "@/components/settings/AccountCard";
 import { AppSettings } from "@/types";
 import {
   getPushState,
@@ -500,6 +501,8 @@ export default function SettingsPage() {
             pushConfigured={pushConfigured}
             appUrl={appUrl}
           />
+
+          <AccountCard />
 
           <SecurityCard onLock={handleLock} />
 

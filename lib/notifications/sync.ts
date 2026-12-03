@@ -8,7 +8,8 @@ import { activityRepository } from "@/lib/supabase/activities";
 import { settingsRepository } from "@/lib/supabase/settings";
 import { notificationRepository } from "@/lib/supabase/notifications";
 import { getWeatherForecast } from "@/lib/weather/client";
-import { isPushConfigured, sendPushToAll } from "@/lib/push/server";
+import { isPushConfigured, sendPushToUser } from "@/lib/push/server";
+import { userRepository } from "@/lib/supabase/users";
 import { log } from "@/lib/log";
 import {
   buildNotificationCandidates,
@@ -70,20 +71,72 @@ function buildPushPayload(created: AppNotification[]) {
  *
  * Safe to run frequently: dedupe keys make persistence idempotent.
  */
-export function syncNotifications(): Promise<NotificationSyncResult> {
-  return syncFlight.run(runSync, () => {
-    log("warn", "sync", "Skipped because another sync is in progress");
-    return lockedResult();
-  });
+export function syncNotifications(
+  userId?: string
+): Promise<NotificationSyncResult> {
+  return syncFlight.run(
+    () => (userId ? runSyncForUser(userId) : runSync()),
+    () => {
+      log("warn", "sync", "Skipped because another sync is in progress");
+      return lockedResult();
+    }
+  );
 }
 
 async function runSync(): Promise<NotificationSyncResult> {
   const startedAt = Date.now();
+  const users = await userRepository.listAll();
+
+  const total: NotificationSyncResult = {
+    evaluatedActivities: 0,
+    locations: [],
+    created: 0,
+    resolved: 0,
+    forecastChanges: 0,
+    pushed: 0,
+    skipped: 0,
+    locked: false,
+    errors: [],
+  };
+
+  for (const user of users) {
+    try {
+      const result = await runSyncForUser(user.id);
+      total.evaluatedActivities += result.evaluatedActivities;
+      total.created += result.created;
+      total.resolved += result.resolved;
+      total.forecastChanges += result.forecastChanges;
+      total.pushed += result.pushed;
+      total.skipped += result.skipped;
+      for (const location of result.locations) {
+        if (!total.locations.includes(location)) total.locations.push(location);
+      }
+      total.errors.push(...result.errors);
+    } catch (err: unknown) {
+      const message = `Sync failed for ${user.email}: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
+      total.errors.push(message);
+      log("error", "sync", "user sync failed", { userId: user.id, error: message });
+    }
+  }
+
+  log("info", "sync", "completed", {
+    durationMs: Date.now() - startedAt,
+    users: users.length,
+    ...total,
+  });
+
+  return total;
+}
+
+async function runSyncForUser(userId: string): Promise<NotificationSyncResult> {
+  const startedAt = Date.now();
   const errors: string[] = [];
 
   try {
-    const settings = await settingsRepository.get();
-    const { activities } = await activityRepository.getAll();
+    const settings = await settingsRepository.get(userId);
+    const { activities } = await activityRepository.getAll(userId);
 
     const locationMap = groupLocations(activities, settings.defaultLocation);
     const locations = Array.from(locationMap.values());
@@ -114,7 +167,7 @@ async function runSync(): Promise<NotificationSyncResult> {
     );
 
     if (!settings.notificationsEnabled) {
-      await settingsRepository.recordSync("ok", null).catch(() => undefined);
+      await settingsRepository.recordSync(userId, "ok", null).catch(() => undefined);
       return {
         evaluatedActivities: activities.length,
         locations,
@@ -137,7 +190,7 @@ async function runSync(): Promise<NotificationSyncResult> {
 
     const sinceIso = new Date(Date.now() - SIX_HOURS_MS).toISOString();
     const existingAlerts =
-      await notificationRepository.listWeatherAlertsForUpcoming(sinceIso);
+      await notificationRepository.listWeatherAlertsForUpcoming(userId, sinceIso);
     const existingByKey = new Map(
       existingAlerts.map((alert) => [alert.dedupeKey, alert])
     );
@@ -162,7 +215,7 @@ async function runSync(): Promise<NotificationSyncResult> {
 
       if (!changed) continue;
 
-      await notificationRepository.updateWeatherAlert(existing.id, {
+      await notificationRepository.updateWeatherAlert(userId, existing.id, {
         message: candidate.message,
         severity: candidate.severity,
         suggestion: candidate.suggestion,
@@ -173,11 +226,12 @@ async function runSync(): Promise<NotificationSyncResult> {
       );
     }
 
-    const created = await notificationRepository.createMany(newCandidates);
+    const created = await notificationRepository.createMany(userId, newCandidates);
 
     let forecastChanges: AppNotification[] = [];
     try {
       forecastChanges = await notificationRepository.upsertMany(
+        userId,
         forecastChangeCandidates
       );
     } catch (err: unknown) {
@@ -201,6 +255,7 @@ async function runSync(): Promise<NotificationSyncResult> {
     let resolved = 0;
     if (staleAlerts.length > 0) {
       await notificationRepository.dismissByIds(
+        userId,
         staleAlerts.map((alert) => alert.id)
       );
 
@@ -209,7 +264,7 @@ async function runSync(): Promise<NotificationSyncResult> {
       );
 
       try {
-        await notificationRepository.upsertMany(resolutions);
+        await notificationRepository.upsertMany(userId, resolutions);
       } catch (err: unknown) {
         errors.push(
           `Resolution notifications failed: ${
@@ -227,7 +282,7 @@ async function runSync(): Promise<NotificationSyncResult> {
       isPushConfigured()
     ) {
       try {
-        const result = await sendPushToAll(buildPushPayload(created));
+        const result = await sendPushToUser(userId, buildPushPayload(created));
         pushed = result.sent;
       } catch (err: unknown) {
         errors.push(
@@ -240,6 +295,7 @@ async function runSync(): Promise<NotificationSyncResult> {
 
     await settingsRepository
       .recordSync(
+        userId,
         errors.length > 0 ? "error" : "ok",
         errors.length > 0 ? errors[0] : null
       )
@@ -257,15 +313,12 @@ async function runSync(): Promise<NotificationSyncResult> {
       errors,
     };
 
-    log("info", "sync", "completed", {
-      durationMs: Date.now() - startedAt,
-      ...result,
-    });
-
     return result;
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    await settingsRepository.recordSync("error", message).catch(() => undefined);
+    await settingsRepository
+      .recordSync(userId, "error", message)
+      .catch(() => undefined);
     log("error", "sync", "failed", {
       durationMs: Date.now() - startedAt,
       error: message,

@@ -10,10 +10,35 @@ interface HeaderProps {
   onOpenMobileMenu: () => void;
 }
 
+function initialsFor(name: string | null, email: string): string {
+  const source = (name || email.split("@")[0] || "A").trim();
+  const parts = source.split(/[\s._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
+
 export function Header({ onOpenMobileMenu }: HeaderProps) {
   // Use client state for date to avoid hydration mismatches across server/client time zones
   const [formattedDate, setFormattedDate] = useState<string>("");
   const [unreadCount, setUnreadCount] = useState(0);
+  const [user, setUser] = useState<{ name: string | null; email: string } | null>(
+    null
+  );
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((json) => {
+        if (active && json?.success) setUser(json.data);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setFormattedDate(formatFullDate(new Date()));
@@ -124,15 +149,15 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
           className="flex items-center gap-2 border-l border-slate-200 pl-2 sm:pl-3"
         >
           <div className="relative flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white shadow-sm ring-2 ring-white">
-            AW
+            {user ? initialsFor(user.name, user.email) : "AW"}
             <span
               className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-500"
               title="Active"
             />
           </div>
           <div className="hidden text-left sm:block">
-            <p className="text-xs font-medium text-slate-900 leading-tight">
-              Personal Space
+            <p className="max-w-[10rem] truncate text-xs font-medium text-slate-900 leading-tight">
+              {user?.name || user?.email || "Account"}
             </p>
             <p className="flex items-center gap-1 text-[10px] text-slate-400">
               <Settings className="h-2.5 w-2.5" />

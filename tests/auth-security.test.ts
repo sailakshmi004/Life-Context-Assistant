@@ -30,13 +30,13 @@ export async function testAuthSecurity(): Promise<Result[]> {
   };
 
   const secret = "test-session-secret-with-enough-length";
+  const userId = "11111111-2222-3333-4444-555555555555";
 
   // Session token round trip.
-  const validToken = signSessionToken(secret, 60);
-  assert(
-    "Valid session token verifies",
-    await verifySessionToken(validToken, secret)
-  );
+  const validToken = signSessionToken(secret, userId, 60);
+  const claims = await verifySessionToken(validToken, secret);
+  assert("Valid session token verifies", claims !== null);
+  assert("Token carries the user id", claims?.userId === userId);
   assert(
     "Wrong secret rejects token",
     !(await verifySessionToken(validToken, "different-secret"))
@@ -46,11 +46,15 @@ export async function testAuthSecurity(): Promise<Result[]> {
     !(await verifySessionToken("not-a-token", secret))
   );
   assert(
+    "Token without a user id is rejected",
+    !(await verifySessionToken("123.456.789", secret))
+  );
+  assert(
     "Empty token is rejected",
     !(await verifySessionToken(undefined, secret))
   );
 
-  const expiredToken = signSessionToken(secret, -1);
+  const expiredToken = signSessionToken(secret, userId, -1);
   assert(
     "Expired token is rejected",
     !(await verifySessionToken(expiredToken, secret))

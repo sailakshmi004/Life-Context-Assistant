@@ -100,8 +100,8 @@ chmod 600 .env
 Fill:
 
 ```env
-APP_LOGIN_EMAIL=<your email>
-APP_PASSWORD_HASH=<output of: npm run hash-password -- "your password">
+APP_LOGIN_EMAIL=<your email>          # seeds the first account
+APP_PASSWORD_HASH=<npm run hash-password -- "your password">
 APP_SESSION_SECRET=<openssl rand -hex 32>
 CRON_SECRET=<openssl rand -hex 32, different>
 SUPABASE_URL=https://<project>.supabase.co
@@ -428,6 +428,23 @@ curl -fsS https://<SITE_ADDRESS>/api/health
 
 ---
 
+### Seed the first account (multi-user)
+
+Apply the multi-user migration, then create the owner account and assign any
+pre-existing rows to it:
+
+```bash
+npm run db:migrate -- supabase/migrations/20261203000000_multi_user.sql
+node scripts/backfill-owner.mjs
+```
+
+The script reads `APP_LOGIN_EMAIL` / `APP_PASSWORD_HASH`, fills `user_id` on
+orphaned rows, and copies the legacy settings row into `user_settings`. It is
+idempotent. Re-run with `--update-password` to reset the owner password from the
+env file.
+
+Additional accounts are created from the public `/signup` page.
+
 ## 12. Troubleshooting
 
 > **Changed `.env` but the app still uses the old values?**
@@ -449,7 +466,8 @@ curl -fsS https://<SITE_ADDRESS>/api/health
 | Nginx 502 | App not running or wrong port. `pm2 status`; `curl http://127.0.0.1:3000/api/health` |
 | Port 3000 already in use | Change `PORT` in `ecosystem.config.cjs` and `proxy_pass` in Nginx |
 | Certificate not issued | DNS/`sslip.io` must resolve to the VPS; ports 80/443 open |
-| “Server is not configured” | `APP_LOGIN_EMAIL`, `APP_PASSWORD_HASH` or `APP_SESSION_SECRET` missing; restart PM2 |
+| “Server is not configured” | `APP_SESSION_SECRET` missing; restart PM2 |
+| Login fails on a fresh database | Run `node scripts/backfill-owner.mjs` to seed the owner account |
 | Database unavailable | Check Supabase URL/service key; run schema/migrations |
 | Weather always fallback | Invalid/quota-limited `WEATHER_API_KEY` |
 | No notifications | Check cron, `/var/log/awarely/sync.log`, and the scheduler secret |

@@ -12,9 +12,12 @@ import { constantTimeEqual } from "@/lib/auth/compare";
  * every `/api/*` route — requires the signed session cookie.
  */
 const PUBLIC_PATHS = new Set([
+  "/",
   "/login",
+  "/signup",
   "/unlock",
   "/api/auth/login",
+  "/api/auth/signup",
   "/api/health",
   "/sw.js",
   "/manifest.webmanifest",
@@ -56,7 +59,11 @@ export async function middleware(request: NextRequest) {
   const authenticated = await verifySessionToken(token, secret);
 
   if (authenticated) {
-    if (pathname === "/login" || pathname === "/unlock") {
+    if (
+      pathname === "/login" ||
+      pathname === "/signup" ||
+      pathname === "/unlock"
+    ) {
       return NextResponse.redirect(new URL("/dashboard", getRequestOrigin(request)));
     }
     return NextResponse.next();

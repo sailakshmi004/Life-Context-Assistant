@@ -1,7 +1,6 @@
 import { AppSettings, AppSettingsRow } from "@/types";
 import { requireSupabase } from "./require-client";
 
-const SETTINGS_ID = "default";
 const FALLBACK_LOCATION = "Hyderabad";
 
 export function mapRowToSettings(row: AppSettingsRow): AppSettings {
@@ -16,37 +15,38 @@ export function mapRowToSettings(row: AppSettingsRow): AppSettings {
 }
 
 export const settingsRepository = {
-  async get(): Promise<AppSettings> {
+  /** Returns the user's settings, creating the row on first access. */
+  async get(userId: string): Promise<AppSettings> {
     const supabase = requireSupabase();
     const { data, error } = await supabase
-      .from("app_settings")
+      .from("user_settings")
       .select("*")
-      .eq("id", SETTINGS_ID)
+      .eq("user_id", userId)
       .maybeSingle();
 
     if (error) throw new Error(`Failed to load settings: ${error.message}`);
+    if (data) return mapRowToSettings(data as AppSettingsRow);
 
-    if (!data) {
-      // Create the singleton row lazily if the seed did not run.
-      const { data: created, error: createError } = await supabase
-        .from("app_settings")
-        .insert({
-          id: SETTINGS_ID,
-          default_location: FALLBACK_LOCATION,
-          notifications_enabled: true,
-          push_enabled: false,
-        })
-        .select()
-        .single();
-      if (createError)
-        throw new Error(`Failed to initialise settings: ${createError.message}`);
-      return mapRowToSettings(created as AppSettingsRow);
-    }
+    const { data: created, error: createError } = await supabase
+      .from("user_settings")
+      .insert({
+        user_id: userId,
+        default_location: FALLBACK_LOCATION,
+        notifications_enabled: true,
+        push_enabled: false,
+      })
+      .select()
+      .single();
 
-    return mapRowToSettings(data as AppSettingsRow);
+    if (createError)
+      throw new Error(`Failed to initialise settings: ${createError.message}`);
+    return mapRowToSettings(created as AppSettingsRow);
   },
 
-  async update(input: Partial<AppSettings>): Promise<AppSettings> {
+  async update(
+    userId: string,
+    input: Partial<AppSettings>
+  ): Promise<AppSettings> {
     const supabase = requireSupabase();
     const payload: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
@@ -60,8 +60,8 @@ export const settingsRepository = {
       payload.push_enabled = input.pushEnabled;
 
     const { data, error } = await supabase
-      .from("app_settings")
-      .upsert({ id: SETTINGS_ID, ...payload }, { onConflict: "id" })
+      .from("user_settings")
+      .upsert({ user_id: userId, ...payload }, { onConflict: "user_id" })
       .select()
       .single();
 
@@ -71,23 +71,23 @@ export const settingsRepository = {
   },
 
   /**
-   * Records the outcome of the latest notification sync. Failures here are
-   * non-fatal: the scheduler should not crash because telemetry could not be
-   * written.
+   * Records the outcome of the latest notification sync for one user.
+   * Failures here are non-fatal.
    */
   async recordSync(
+    userId: string,
     status: "ok" | "error",
     error: string | null
   ): Promise<void> {
     const supabase = requireSupabase();
     const { error: dbError } = await supabase
-      .from("app_settings")
+      .from("user_settings")
       .update({
         last_sync_at: new Date().toISOString(),
         last_sync_status: status,
         last_sync_error: error,
       })
-      .eq("id", SETTINGS_ID);
+      .eq("user_id", userId);
 
     if (dbError) {
       console.warn(

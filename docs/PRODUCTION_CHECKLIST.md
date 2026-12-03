@@ -33,6 +33,7 @@ Required values:
 - [ ] `SITE_ADDRESS` (direct mode) or existing proxy hostname
 - [ ] `HTTP_PORT` / `HTTPS_PORT` (direct mode)
 - [ ] `APP_PORT` (loopback)
+- [ ] Multi-user migration applied + `node scripts/backfill-owner.mjs` run
 - [ ] `APP_LOGIN_EMAIL` + `APP_PASSWORD_HASH` (from `npm run hash-password`; colons, no `$`)
 - [ ] `APP_SESSION_SECRET` (64 hex)
 - [ ] `CRON_SECRET` (64 hex, different)
@@ -92,7 +93,9 @@ See `docs/DEPLOYMENT_NATIVE.md` for the full native runbook.
 
 ## 6. Smoke test
 
-- [ ] Sign in with the production email and password
+- [ ] Sign in with the owner email and password
+- [ ] Sign up a second account; it must start with zero activities and alerts
+- [ ] The second account gets 404 for another account's activity id
 - [ ] Dashboard loads live weather
 - [ ] Create a monitored activity with a rainy window
 - [ ] Settings → Run alert check → alert appears

@@ -4,6 +4,7 @@ import { notificationRepository } from "@/lib/supabase/notifications";
 import { validateUpdateActivityInput } from "@/lib/validations/activity";
 import { log } from "@/lib/log";
 import { publicErrorMessage } from "@/lib/api/error";
+import { resolveUserId, unauthorizedResponse } from "@/lib/api/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -18,9 +19,12 @@ interface RouteParams {
  * Fetches a single activity by ID.
  */
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: RouteParams
 ) {
+  const userId = await resolveUserId(request);
+  if (!userId) return unauthorizedResponse();
+
   try {
     const { id } = params;
     if (!id || typeof id !== "string") {
@@ -30,7 +34,7 @@ export async function GET(
       );
     }
 
-    const activity = await activityRepository.getById(id);
+    const activity = await activityRepository.getById(userId, id);
     if (!activity) {
       return NextResponse.json(
         { success: false, error: `Activity with ID '${id}' not found` },
@@ -60,6 +64,9 @@ export async function PATCH(
   request: NextRequest,
   { params }: RouteParams
 ) {
+  const userId = await resolveUserId(request);
+  if (!userId) return unauthorizedResponse();
+
   try {
     const { id } = params;
     if (!id || typeof id !== "string") {
@@ -92,7 +99,11 @@ export async function PATCH(
       );
     }
 
-    const updated = await activityRepository.update(id, validation.data);
+    const updated = await activityRepository.update(
+      userId,
+      id,
+      validation.data
+    );
     if (!updated) {
       return NextResponse.json(
         { success: false, error: `Activity with ID '${id}' not found` },
@@ -107,9 +118,12 @@ export async function PATCH(
     ) {
       try {
         if (validation.data.status === "completed") {
-          await notificationRepository.createCompletion(updated);
+          await notificationRepository.createCompletion(userId, updated);
         }
-        await notificationRepository.dismissActiveForActivity(updated.id);
+        await notificationRepository.dismissActiveForActivity(
+          userId,
+          updated.id
+        );
       } catch (notificationError: unknown) {
         log("error", "activities", "Notification side effect failed", {
           activityId: updated.id,
@@ -144,9 +158,12 @@ export async function PATCH(
  * Deletes an activity by ID.
  */
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: RouteParams
 ) {
+  const userId = await resolveUserId(request);
+  if (!userId) return unauthorizedResponse();
+
   try {
     const { id } = params;
     if (!id || typeof id !== "string") {
@@ -156,7 +173,7 @@ export async function DELETE(
       );
     }
 
-    const deleted = await activityRepository.delete(id);
+    const deleted = await activityRepository.delete(userId, id);
     if (!deleted) {
       return NextResponse.json(
         {
