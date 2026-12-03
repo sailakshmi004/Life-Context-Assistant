@@ -25,6 +25,9 @@ export default function WeatherPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isLocating, setIsLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [savedDefault, setSavedDefault] = useState<string>("");
+  const [isSavingDefault, setIsSavingDefault] = useState(false);
+  const [defaultMessage, setDefaultMessage] = useState<string | null>(null);
   // Prevents the slower settings request from overwriting a location the user
   // picked (search or geolocation) before it finished loading.
   const userPickedLocation = useRef(false);
@@ -58,6 +61,7 @@ export default function WeatherPage() {
         const json = await res.json();
         if (res.ok && json.success && json.data?.defaultLocation) {
           location = json.data.defaultLocation as string;
+          setSavedDefault(location);
         }
       } catch {
         /* handled below */
@@ -82,6 +86,37 @@ export default function WeatherPage() {
       cancelled = true;
     };
   }, [fetchWeather]);
+
+  const saveAsDefault = async () => {
+    if (!locationQuery || isSavingDefault) return;
+    setIsSavingDefault(true);
+    setDefaultMessage(null);
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ defaultLocation: locationQuery }),
+      });
+      const json = await response.json();
+      if (!response.ok || !json.success) {
+        throw new Error(json.error || "Could not save the default location.");
+      }
+      setSavedDefault(locationQuery);
+      setDefaultMessage("Saved. New alerts will use this location.");
+    } catch (err: unknown) {
+      setDefaultMessage(
+        err instanceof Error ? err.message : "Could not save the default location."
+      );
+    } finally {
+      setIsSavingDefault(false);
+    }
+  };
+
+  const normalize = (value: string) => value.trim().toLowerCase();
+  const isPreview =
+    Boolean(locationQuery) &&
+    Boolean(savedDefault) &&
+    normalize(locationQuery) !== normalize(savedDefault);
 
   const handleSearch = (event: React.FormEvent) => {
     event.preventDefault();
@@ -192,6 +227,34 @@ export default function WeatherPage() {
           </button>
         </div>
       </div>
+
+      {/* Preview vs saved default */}
+      {isPreview && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+          <span>
+            Previewing{" "}
+            <span className="font-semibold">
+              {weatherData?.current.location ?? locationQuery}
+            </span>
+            . Alerts still use your default:{" "}
+            <span className="font-semibold">{savedDefault}</span>.
+          </span>
+          <button
+            type="button"
+            onClick={() => void saveAsDefault()}
+            disabled={isSavingDefault}
+            className="rounded-lg border border-sky-300 bg-white px-2.5 py-1 font-medium text-sky-900 hover:bg-sky-100 disabled:opacity-50"
+          >
+            {isSavingDefault ? "Saving…" : "Use as my default"}
+          </button>
+        </div>
+      )}
+
+      {defaultMessage && (
+        <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
+          {defaultMessage}
+        </div>
+      )}
 
       {/* Error state */}
       {error && (
