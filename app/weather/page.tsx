@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   CloudRain,
   Droplets,
@@ -19,12 +19,15 @@ import { Badge } from "@/components/ui/Badge";
 import { WeatherContextData } from "@/types";
 
 export default function WeatherPage() {
-  const [locationQuery, setLocationQuery] = useState("Hyderabad");
-  const [locationInput, setLocationInput] = useState("Hyderabad");
+  const [locationQuery, setLocationQuery] = useState("");
+  const [locationInput, setLocationInput] = useState("");
   const [weatherData, setWeatherData] = useState<WeatherContextData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isLocating, setIsLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Prevents the slower settings request from overwriting a location the user
+  // picked (search or geolocation) before it finished loading.
+  const userPickedLocation = useRef(false);
 
   const fetchWeather = useCallback(async (city: string) => {
     setIsLoading(true);
@@ -44,21 +47,32 @@ export default function WeatherPage() {
     }
   }, []);
 
-  // Initialise from the configured default location.
+  // Initialise from the account's default location. If the user picks a
+  // location first, their choice wins.
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      let location = "Hyderabad";
+      let location: string | null = null;
       try {
-        const res = await fetch("/api/settings");
+        const res = await fetch("/api/settings", { cache: "no-store" });
         const json = await res.json();
         if (res.ok && json.success && json.data?.defaultLocation) {
           location = json.data.defaultLocation as string;
         }
       } catch {
-        /* use fallback */
+        /* handled below */
       }
-      if (cancelled) return;
+
+      if (cancelled || userPickedLocation.current) return;
+
+      if (!location) {
+        setError(
+          "Could not load your default location. Search for a city above."
+        );
+        setIsLoading(false);
+        return;
+      }
+
       setLocationQuery(location);
       setLocationInput(location);
       await fetchWeather(location);
@@ -73,6 +87,7 @@ export default function WeatherPage() {
     event.preventDefault();
     const next = locationInput.trim();
     if (!next) return;
+    userPickedLocation.current = true;
     setLocationQuery(next);
     fetchWeather(next);
   };
@@ -86,6 +101,7 @@ export default function WeatherPage() {
     setError(null);
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        userPickedLocation.current = true;
         const coords = `${position.coords.latitude.toFixed(4)},${position.coords.longitude.toFixed(4)}`;
         setLocationQuery(coords);
         setLocationInput(coords);
@@ -187,9 +203,9 @@ export default function WeatherPage() {
 
       {/* Fallback explanation */}
       {weatherData && !isLive && (
-        <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-          <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
-          <div className="space-y-0.5">
+        <div className="flex flex-wrap items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <div className="min-w-0 flex-1 space-y-0.5">
             <p className="font-semibold">
               Live weather unavailable — alerts are paused
             </p>
@@ -199,6 +215,16 @@ export default function WeatherPage() {
               Awarely does not invent warnings from placeholder data.
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (locationQuery) void fetchWeather(locationQuery);
+            }}
+            disabled={isLoading || !locationQuery}
+            className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+          >
+            {isLoading ? "Retrying…" : "Retry"}
+          </button>
         </div>
       )}
 
